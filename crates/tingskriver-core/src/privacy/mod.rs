@@ -1,6 +1,10 @@
 //! Configuration-derived privacy decisions, independent of UI and scheduling.
+pub mod cleanup;
 pub mod flows;
+pub mod private_mode;
+pub mod report;
 pub mod retention;
+pub mod settings;
 
 use crate::providers::{secrets::CredentialManager, ProviderService, ProvidersConfig};
 use std::{path::Path, sync::Arc};

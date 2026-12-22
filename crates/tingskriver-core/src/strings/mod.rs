@@ -747,6 +747,8 @@ pub mod dictation_settings;
 pub mod import;
 /// Onboarding (docs/design-paritet.md, Job 9).
 pub mod onboarding;
+/// The Privatliv page, private mode and the data flow overview (#84).
+pub mod privacy;
 /// The settings tabs Optagelser, Transskription, Opsummering and Beta
 /// (docs/design-paritet.md, Job 6).
 pub mod settings_tabs;

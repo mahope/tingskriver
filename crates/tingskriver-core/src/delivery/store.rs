@@ -87,6 +87,19 @@ impl Delivery {
         Ok(policy)
     }
 
+    /// The saved policy plus private mode, which is not part of it: private
+    /// mode is forgotten at restart.
+    async fn effective_policy(&self) -> Result<Policy, Error> {
+        let mut policy = self.policy().await?;
+        policy.private |= crate::privacy::private_mode::global().is_active();
+        Ok(policy)
+    }
+
+    /// Whether delivery may run now.
+    pub async fn check_policy(&self) -> Result<(), Error> {
+        self.effective_policy().await?.check()
+    }
+
     pub async fn set_policy(&self, policy: Policy) -> Result<(), Error> {
         let _guard = self.gate.lock().await;
         sqlx::query("INSERT INTO delivery_settings VALUES ('policy', ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value")
@@ -298,7 +311,7 @@ impl Delivery {
         private: bool,
     ) -> Result<String, Error> {
         let _guard = self.gate.lock().await;
-        self.policy().await?.check()?;
+        self.check_policy().await?;
         if private {
             return Err(Error::Blocked);
         }
@@ -326,7 +339,7 @@ impl Delivery {
         bundle: Bundle,
     ) -> Result<String, Error> {
         let _guard = self.gate.lock().await;
-        self.policy().await?.check()?;
+        self.check_policy().await?;
         bundle.validate()?;
         self.target(target_id).await?;
         let id = uuid::Uuid::new_v4().to_string();
@@ -354,7 +367,7 @@ impl Delivery {
         private: bool,
     ) -> Result<String, Error> {
         let _guard = self.gate.lock().await;
-        self.policy().await?.check()?;
+        self.check_policy().await?;
         if private {
             return Err(Error::Blocked);
         }
@@ -389,7 +402,7 @@ impl Delivery {
 
     pub async fn retry(&self, id: &str) -> Result<(), Error> {
         let _guard = self.gate.lock().await;
-        self.policy().await?.check()?;
+        self.check_policy().await?;
         let result = sqlx::query("UPDATE delivery_jobs SET status = 'pending', attempts = 0, next_attempt = ?, error = NULL WHERE id = ? AND status IN ('pending', 'failed')")
             .bind(Utc::now().timestamp()).bind(id).execute(&self.pool).await.map_err(|_| Error::Storage)?;
         if result.rows_affected() == 0 {
@@ -402,7 +415,7 @@ impl Delivery {
     pub async fn run_due(&self) -> Result<(), Error> {
         for _ in 0..20 {
             let _guard = self.gate.lock().await;
-            if self.policy().await?.check().is_err() {
+            if self.effective_policy().await?.check().is_err() {
                 return Ok(());
             }
             let row = sqlx::query("SELECT id, target_id, bundle, attempts FROM delivery_jobs WHERE status = 'pending' AND next_attempt <= ? ORDER BY rowid LIMIT 1")

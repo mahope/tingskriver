@@ -176,6 +176,20 @@ impl ProviderService {
             .await
     }
 
+    /// Switch "Kun lokal". Every caller reads the file again, so it applies
+    /// at once. Migrates first, so saving never hides the old settings.
+    pub async fn set_local_only(&self, pool: &SqlitePool, on: bool) -> Result<(), String> {
+        let dictation = dictation_settings(&self.dir).await;
+        let mut config = self
+            .load_or_migrate(Some(pool), dictation.as_ref())
+            .await?;
+        config.local_only = on;
+        let service = self.clone();
+        tokio::task::spawn_blocking(move || service.save(&config))
+            .await
+            .map_err(|e| format!("Provider settings task failed: {e}"))?
+    }
+
     pub fn key(&self, provider_id: &str) -> Option<ApiKey> {
         match self.keys.get(&key_target(provider_id)) {
             Ok(key) => key,
@@ -308,7 +322,7 @@ impl ProviderService {
 
 /// The dictation settings, if dictation has a database yet. Read only for the
 /// one-time migration.
-async fn dictation_settings(dir: &Path) -> Option<DictationSettings> {
+pub(crate) async fn dictation_settings(dir: &Path) -> Option<DictationSettings> {
     let path = dir.join("dictation.sqlite");
     if !path.exists() {
         return None;

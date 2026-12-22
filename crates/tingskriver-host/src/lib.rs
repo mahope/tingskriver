@@ -167,6 +167,25 @@ impl Host {
 
         ensure_shortcut_file(&bridge);
         if !host.dictation_blocked {
+            // Old meeting audio, when the user has chosen automatic deletion.
+            let cleanup_host: HostHandle = bridge.clone();
+            host.tasks.push(runtime.spawn(async move {
+                use tingskriver_core::privacy::cleanup;
+                // Give the database time to open.
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                let mut interval = tokio::time::interval(cleanup::INTERVAL);
+                loop {
+                    interval.tick().await;
+                    let (Ok(dir), Some(database)) =
+                        (cleanup_host.app_data_dir(), cleanup_host.database())
+                    else {
+                        continue;
+                    };
+                    if let Err(e) = cleanup::run(&dir, database.pool()).await {
+                        log::warn!("Audio retention: {e}");
+                    }
+                }
+            }));
             let mcp_host: HostHandle = bridge.clone();
             let shared_delivery = host.delivery.clone();
             host.tasks.push(runtime.spawn(async move {
@@ -306,6 +325,22 @@ impl Drop for Host {
     }
 }
 
+/// The tray switch. The automatic off time is the one chosen on the privacy
+/// page; unreadable settings mean until switched off.
+fn toggle_private_mode(handle: &HostHandle) {
+    let mode = tingskriver_core::privacy::private_mode::global();
+    if mode.is_active() {
+        mode.disable();
+    } else {
+        let hours = handle
+            .app_data_dir()
+            .and_then(|dir| tingskriver_core::privacy::settings::load(&dir))
+            .map(|settings| settings.private_hours)
+            .unwrap_or(0);
+        mode.enable(hours);
+    }
+}
+
 fn handle_trigger(
     trigger: Trigger,
     handle: &HostHandle,
@@ -347,6 +382,10 @@ fn handle_trigger(
             Some(Request::Ask)
         }
         Trigger::Menu(MenuEntry::About) => Some(Request::ShowAbout),
+        Trigger::Menu(MenuEntry::PrivateMode) => {
+            toggle_private_mode(handle);
+            None
+        }
         Trigger::Shortcut(action @ (ShortcutAction::InsertLast | ShortcutAction::RerunLast)) => {
             let handle = handle.clone();
             runtime.spawn(async move {
@@ -449,6 +488,10 @@ impl Probe for CoreProbe {
         } else {
             Recording::Recording
         }
+    }
+
+    fn private_mode(&self) -> bool {
+        tingskriver_core::privacy::private_mode::global().is_active()
     }
 
     fn dictation(&self) -> Dictation {

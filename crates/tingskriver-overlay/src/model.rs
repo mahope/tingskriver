@@ -44,6 +44,8 @@ pub enum Indicator {
     Dot(Hsl),
     Spinner,
     Check,
+    /// A padlock: the dictation is private, nothing is saved.
+    Lock,
 }
 
 /// Everything the renderer needs to know about a state.
@@ -165,6 +167,7 @@ pub struct Pill {
     last_step: Instant,
     reduced_motion: bool,
     prompt_held: bool,
+    private: bool,
 }
 
 impl Pill {
@@ -181,6 +184,7 @@ impl Pill {
             last_step: now,
             reduced_motion: false,
             prompt_held: false,
+            private: false,
         }
     }
 
@@ -231,6 +235,19 @@ impl Pill {
 
     /// A prompt is (not) held back by Focus Assist. The pill shows a mark
     /// while it is visible; hidden, there is nothing to redraw.
+    /// While private, listening and processing show a lock.
+    pub fn set_private(&mut self, private: bool) -> Change {
+        if self.private == private {
+            return Change::None;
+        }
+        self.private = private;
+        if self.phase == Phase::Shown {
+            Change::Redraw
+        } else {
+            Change::None
+        }
+    }
+
     pub fn set_prompt_held(&mut self, held: bool) -> Change {
         if self.prompt_held == held {
             return Change::None;
@@ -357,7 +374,10 @@ impl Pill {
             }
         };
         let state = self.fading.as_ref().unwrap_or(&self.state);
-        let look = state.look()?;
+        let mut look = state.look()?;
+        if self.private && matches!(state, PillState::Listening { .. } | PillState::Processing) {
+            look.indicator = Indicator::Lock;
+        }
         let spinner = if self.reduced_motion {
             0.0
         } else {
@@ -615,5 +635,15 @@ mod tests {
         assert_eq!(pill.set_prompt_held(true), Change::None, "unchanged");
         assert_eq!(pill.set_prompt_held(false), Change::Redraw);
         assert!(!pill.frame(t).unwrap().prompt_held);
+        assert_ne!(pill.frame(t).unwrap().look.indicator, Indicator::Lock);
+        pill.set_private(true);
+        let listening = PillState::Listening {
+            level: 0.2,
+            hands_free: false,
+        };
+        pill.set_state(listening, t);
+        assert_eq!(pill.frame(t).unwrap().look.indicator, Indicator::Lock);
+        pill.set_state(PillState::Error("x".into()), t);
+        assert_ne!(pill.frame(t).unwrap().look.indicator, Indicator::Lock);
     }
 }
