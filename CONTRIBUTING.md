@@ -53,6 +53,41 @@ Check for an existing issue first. A good issue has a clear title, steps to repr
 5. CI must be green, and a maintainer reviews against [REVIEW.md](REVIEW.md).
 6. Keep the branch up to date with `main`. Squash commits if asked.
 
+## Feature visibility
+
+A feature is not finished when only the code exists: the user must be able to find it, control it where there is a real choice, and read about it. Every pull request answers this under "Feature visibility" in the template.
+
+- **Author** fills in the fields, or writes why the change is not user-visible. "Not relevant" with a reason is a valid answer for any single field. Do not add a setting just to fill the field.
+- **Reviewer** checks the answers against the diff and the screenshots ([REVIEW.md](REVIEW.md), point 6). A field that is empty, or evidence from another app or branch, is a finding.
+- **Whoever prepares a stable release** goes through [Funktionssynlighed in the release checklist](docs/release-checkliste.md#funktionssynlighed-før-hver-release); the maintainer approves the release.
+
+What counts as delivered: only what is on `main` for the GPUI app, and for users only once it is in a published release. An open branch or PR is not delivered. A Tauri screen (`frontend/`) or its screenshot is no evidence for GPUI, and core code without a screen is not a feature the user has.
+
+The baseline is [docs/plans/feature-synlighed-audit.md](docs/plans/feature-synlighed-audit.md). Do not start another feature list: when a change alters what a row says, update that row, and add a row for a feature it does not cover.
+
+Public promises in [README.md](README.md) and `site/` are checked when a feature is added, changed or removed. Example data and screenshots are synthetic: no personal data, private paths or secrets.
+
+### Example: a UI feature
+
+Audio and transcript import in the GPUI app (#306), filled in as it was merged:
+
+- Delivered in: GPUI on `main`.
+- Screen: "Importér lyd" and "Importér transskript" in the sidebar, or drop a file on the window.
+- Settings: the Beta switch for "Importér lyd", on by default. Transcript import needs no setting.
+- States: empty file card, progress with "Annullér", error with "Prøv igen".
+- Danish text: `strings/import.rs`. Core's progress messages are in English, which this field records as a gap.
+- Keyboard and AccessKit: not verified on Windows; the manual steps are under "Import" in [docs/gpui.md](docs/gpui.md).
+- Light and dark: `import-file`, `import-running` and `import-failed` in `crates/tingskriver-app/tests/golden/linux/`.
+- Help: gap. README described transcript import for the Tauri app only, so this field asks for a text about the GPUI app or a reason.
+- About / model information: not relevant, no new model.
+- Release note: "Lydfiler og transskripter kan nu importeres i den nye app."
+
+### Example: an internal fix
+
+The FFmpeg build script was adapted to a new version of the `zip` crate. The whole section becomes:
+
+> Not user-visible: only the build script of the Tauri app changed, so that it compiles with the new crate. No screen, setting, help text or release note.
+
 ## Formatting and lint gates
 
 CI checks only what you change (see [docs/ci.md](docs/ci.md)):

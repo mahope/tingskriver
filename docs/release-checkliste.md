@@ -71,6 +71,37 @@ og checklisten henviser til den i stedet for at gentage tallene.
 - [ ] Den automatiske del kører på hver push i CI (`recording_soak isolation` på den
   syntetiske enhed) og i den natlige soak. Den erstatter ikke optagelsen fra Mads' pc.
 
+## Funktionssynlighed før hver release
+
+PR-skabelonens felter ([CONTRIBUTING.md](../CONTRIBUTING.md#feature-visibility))
+kontrolleres her samlet mod den release-kandidat, der faktisk udgives. Den, der
+forbereder releasen, udfylder listen; Mads godkender. Automatiske forudgivelser
+går uden om listen, så dér er PR-reviewet den eneste kontrol, og PR-titlen er
+release-noten ([auto-release.md](auto-release.md)).
+
+- [ ] Gennemgå alle merged PR'er siden sidste stabile release. Hver brugerrettet
+  funktion har skærm, indstilling, hjælp og release-note-tekst eller en konkret
+  begrundelse for, at det ikke er relevant.
+- [ ] Find hver funktion i den installerede GPUI-kandidat ad den vej, PR'en
+  angiver, og prøv dens tomme, ventende og fejlende tilstand, tastatur og lys/mørk
+  tilstand. Skriv, hvad der ikke kunne prøves.
+- [ ] Release notes, README og `site/` lover kun det, der findes i kandidaten.
+  Umergede grene og PR'er, kun-Tauri-skærme (`frontend/`) og core-kode uden skærm
+  må ikke beskrives som leveret i GPUI. Skærmbilleder og goldens fra en anden app
+  eller gren tæller ikke som bevis.
+- [ ] Om-dialogen viser kandidatens version, commit og kanal (stabil/beta), og de
+  stemmer med tag og installer. Ved nye eller ændrede modeller: "Kopiér
+  diagnoseoplysninger" nævner dem korrekt og uden personoplysninger (#171).
+- [ ] Opdatering fra den forrige udgivne version er prøvet på Windows, når
+  installer, opdateringskode, datamappe eller indstillinger er ændret
+  ([installer/README.md](../installer/README.md)). Release notes og hjælp
+  beskriver de valg om opdatering, brugeren faktisk har i kandidaten; loves et
+  valg (fx at slå automatisk opdatering fra), skal det findes i appen (#170).
+- [ ] [Synlighedsrevisionen](plans/feature-synlighed-audit.md) er opdateret for de
+  funktioner, releasen ændrer.
+- [ ] Eksempeldata og skærmbilleder er syntetiske: ingen personoplysninger, private
+  stier eller hemmeligheder.
+
 ## Privatlivspolitik før hver release
 
 [PRIVACY_POLICY.md](../PRIVACY_POLICY.md) skal beskrive, hvad koden faktisk gør.

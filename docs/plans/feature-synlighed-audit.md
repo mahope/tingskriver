@@ -2,6 +2,8 @@
 
 Revision for #169, 4. november 2026. Kun dokumentation. De tre issue-udkast fra revisionen er siden oprettet som #174, #175 og #176.
 
+Revisionen er baseline for den løbende kontrol ([CONTRIBUTING.md](../../CONTRIBUTING.md#feature-visibility)): rækker opdateres, når en ændring flytter deres status. Rækker uden senere opdatering beskriver stadig snapshottet nedenfor.
+
 Regel: »Alle nye features skal vises i interface, indstillinger, autoopdateringer og alt andet.« Det betyder synlig adgang, relevante valg, tilstande og hjælp. En intern algoritme skal forklares gennem dens brugerresultat; den behøver ikke en kunstig indstilling.
 
 ## Kilder og afgrænsning
@@ -93,7 +95,7 @@ I Om-kolonnen betyder **V**: kun appversion i sidefoden; samlet Om-visning mangl
 | Android modeldownload/benchmark | Benchmarkværktøj i main; download planlagt | Ingen download-UI | Samtykke, størrelse og modelrevision mangler | Android-modelversion | R | `docs/android/BENCHMARK.md`, SPEC | Checksum, atomisk aktivering, annullering/diskfejl; ikke desktop | #133, #134, #136 | mellem |
 | Assistent, mødechat, OCR og handlinger | Planlagt i `docs/SPEC.md` | Nej | Ikke implementeret | – | R | #88, #98–#104 | Ingen færdig core fundet; egne eksisterende issues, ikke nye auditdubletter | #88, #98, #100, #101, #104 | lav |
 | Backend-arkiv, Tauri og website-løfter | `backend/`, `frontend/`, `site/`; i main | Tauri har mere UI end GPUI | Gamle indstillinger er ikke GPUI | V | R | `CLAUDE.md` siger stadig Tauri understøttet | Markér arkiv, migration og faktisk appstatus; behold features indtil paritet | #92, #97; #43 lukket | høj |
-| Synlighed som fast leverancekrav | `.github/pull_request_template.md`, `docs/release-checkliste.md`; i main | Ikke produktfunktion | Ikke relevant | Kræv #171-data ved ændringer | R | Kravet er ikke samlet i leverancekontrol | Forebyg gentagelse: interface/valg/hjælp/release notes med begrundet ikke relevant | Oprettet som #176 | mellem |
+| Synlighed som fast leverancekrav | `.github/pull_request_template.md`, `docs/release-checkliste.md`; i main | Ikke produktfunktion | Ikke relevant | Kræv #171-data ved ændringer | R | Kravet står i PR-skabelonen, CONTRIBUTING og release-checklisten (#176) | Brug felterne ved hver ændring og opdatér rækken her | #176 | mellem |
 
 ## Rækkefølge og afhængigheder
 
