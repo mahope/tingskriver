@@ -104,6 +104,7 @@ fn about_opens_from_the_tray_and_core_can_close_a_dialog(cx: &mut TestAppContext
 struct FakeCore(Arc<Mutex<RecordingSnapshot>>);
 
 const FOLDER: &str = "/optagelser/test";
+const AUDIO_FILE: &str = "/optagelser/test/audio.mp4";
 
 impl RecorderCore for FakeCore {
     fn start(&self, app: HostHandle, _title: String) -> CoreFuture<()> {
@@ -135,7 +136,7 @@ impl RecorderCore for FakeCore {
             app.emit(
                 "recording-audio-finalized",
                 json!({"meeting_folder": FOLDER, "status": "ok", "message": "",
-                       "audio_file": format!("{FOLDER}/audio.mp4")}),
+                       "audio_file": AUDIO_FILE}),
             )
         })
     }
@@ -157,6 +158,7 @@ impl RecorderCore for FakeCore {
 fn wait_for(
     cx: &mut TestAppContext,
     what: &str,
+    round: usize,
     mut done: impl FnMut(&mut TestAppContext) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -165,7 +167,10 @@ fn wait_for(
         if done(cx) {
             return;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}, round {round}"
+        );
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -183,10 +188,11 @@ fn shell_is_recording(cx: &mut TestAppContext) -> bool {
 fn record_20_times(cx: &mut TestAppContext, show_window: bool) {
     cx.executor().allow_parking();
     let runtime = runtime();
-    let bridge = Arc::new(Bridge::new(std::env::temp_dir().join(format!(
-        "tingskriver-app-311-{}-{show_window}",
-        std::process::id()
-    ))));
+    let data_dir = std::env::temp_dir()
+        .join("tingskriver-app-311")
+        .join(std::process::id().to_string())
+        .join(show_window.to_string());
+    let bridge = Arc::new(Bridge::new(data_dir));
     let (recorder, _task) = Recorder::start(
         bridge.clone(),
         runtime.handle().clone(),
@@ -207,13 +213,13 @@ fn record_20_times(cx: &mut TestAppContext, show_window: bool) {
             cx.update(show_main_window);
         }
         recorder.start_recording();
-        wait_for(cx, &format!("the start reminder, round {round}"), |cx| {
+        wait_for(cx, "the start reminder", round, |cx| {
             shell_is_recording(cx) && notifications(cx) > 0
         });
         clear_notifications(cx);
 
         recorder.stop_recording();
-        wait_for(cx, &format!("the saved notice, round {round}"), |cx| {
+        wait_for(cx, "the saved notice", round, |cx| {
             recorder.state().phase == Phase::Idle
                 && !shell_is_recording(cx)
                 && notifications(cx) > 0
