@@ -90,8 +90,11 @@ release-noten ([auto-release.md](auto-release.md)).
   må ikke beskrives som leveret i GPUI. Skærmbilleder og goldens fra en anden app
   eller gren tæller ikke som bevis.
 - [ ] Om-dialogen viser kandidatens version, commit og kanal (stabil/beta), og de
-  stemmer med tag og installer. Ved nye eller ændrede modeller: "Kopiér
-  diagnoseoplysninger" nævner dem korrekt og uden personoplysninger (#171).
+  stemmer med tag og installer. Ved nye eller ændrede transskriptionsmodeller
+  (Whisper, Parakeet): indlæs modellen, og tjek, at "Kopiér diagnoseoplysninger"
+  nævner den korrekt og uden personoplysninger. Diagnosen indeholder ikke andre
+  modeller (fx referat, VAD og talergenkendelse): kontrollér dem dér, hvor appen
+  viser dem, eller notér hullet (#171).
 - [ ] Opdatering fra den forrige udgivne version er prøvet på Windows, når
   installer, opdateringskode, datamappe eller indstillinger er ændret
   ([installer/README.md](../installer/README.md)). Release notes og hjælp

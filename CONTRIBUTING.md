@@ -78,7 +78,7 @@ Audio and transcript import in the GPUI app (#306), filled in as it was merged:
 - Danish text: `strings/import.rs`. Core's progress messages are in English, which this field records as a gap.
 - Keyboard and AccessKit: not verified on Windows; the manual steps are under "Import" in [docs/gpui.md](docs/gpui.md).
 - Light and dark: `import-file`, `import-running` and `import-failed` in `crates/tingskriver-app/tests/golden/linux/`.
-- Help: gap. README described transcript import for the Tauri app only, so this field asks for a text about the GPUI app or a reason.
+- Help: gap. README only describes transcript import for the Tauri app.
 - About / model information: not relevant, no new model.
 - Release note: "Lydfiler og transskripter kan nu importeres i den nye app."
 
