@@ -630,7 +630,9 @@ file deletes nothing. `privacy::cleanup` builds the meeting inventory and the
 GPUI host runs it every ten minutes: only `audio.*`, `microphone.*` and
 `system.*` in a folder with `metadata.json`, only for meetings that have a
 transcript and no unfinished transcription job, never a folder with raw tracks,
-and not while anything records, finalizes, imports or retranscribes.
+and not while anything records, finalizes, imports or retranscribes. Nor beside
+the Tauri app, which may be reading the same recordings: the caller of
+`cleanup::run` says whether it runs, for the host's timer and the page alike.
 
 `privacy::private_mode` is one in-memory switch (tray and Privatliv page), so it
 is off after a restart. A dictation made while it was on at any point saves no
@@ -639,7 +641,8 @@ changing its saved policy. Meeting recordings are not affected.
 
 `privacy::report` renders the rows the Privatliv page shows and copies. It
 takes dictation, polishing and summary from `flows::overview`, leaves Syv.ai
-out without its key, and adds delivery targets, calendar and update check. The
+out without its key, and adds the services Måling can send a sample to, delivery
+targets, calendar and update check. The
 provider chains for meeting transcription and the assistant are left out, as
 nothing runs them yet: meetings are always shown as transcribed locally.
 

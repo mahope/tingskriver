@@ -155,7 +155,7 @@ impl Host {
         }
 
         // Two hooks on Ctrl+Win would insert every dictation twice.
-        if old_app_running(process_names()) {
+        if old_app_is_running() {
             log::warn!(
                 "The Tauri Tingskriver ({OLD_APP_EXE}) runs; dictation stays off here until it is closed and this app restarted"
             );
@@ -166,31 +166,31 @@ impl Host {
         }
 
         ensure_shortcut_file(&bridge);
-        if !host.dictation_blocked {
-            // Old meeting audio, when the user has chosen automatic deletion.
-            // Not beside the old app: it may be reading the same recordings.
-            let cleanup_host: HostHandle = bridge.clone();
-            host.tasks.push(runtime.spawn(async move {
-                use tingskriver_core::privacy::cleanup;
-                // Give the database time to open.
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                let mut interval = tokio::time::interval(cleanup::INTERVAL);
-                loop {
-                    interval.tick().await;
-                    let (Ok(dir), Some(database)) =
-                        (cleanup_host.app_data_dir(), cleanup_host.database())
-                    else {
-                        continue;
-                    };
-                    match cleanup::run(&dir, database.pool()).await {
-                        Ok(report) if report.failed > 0 => {
-                            log::warn!("Audio retention: {} files remain", report.failed)
-                        }
-                        Ok(_) => {}
-                        Err(e) => log::warn!("Audio retention: {e}"),
+        // Old meeting audio, when the user has chosen automatic deletion. Each
+        // run checks for the old app, which may open or close at any time.
+        let cleanup_host: HostHandle = bridge.clone();
+        host.tasks.push(runtime.spawn(async move {
+            use tingskriver_core::privacy::cleanup;
+            // Give the database time to open.
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let mut interval = tokio::time::interval(cleanup::INTERVAL);
+            loop {
+                interval.tick().await;
+                let (Ok(dir), Some(database)) =
+                    (cleanup_host.app_data_dir(), cleanup_host.database())
+                else {
+                    continue;
+                };
+                match cleanup::run(&dir, database.pool(), old_app_is_running).await {
+                    Ok(Some(report)) if report.failed > 0 => {
+                        log::warn!("Audio retention: {} files remain", report.failed)
                     }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("Audio retention: {e}"),
                 }
-            }));
+            }
+        }));
+        if !host.dictation_blocked {
             let mcp_host: HostHandle = bridge.clone();
             let shared_delivery = host.delivery.clone();
             host.tasks.push(runtime.spawn(async move {
@@ -461,6 +461,11 @@ fn ensure_shortcut_file(bridge: &Bridge) {
 
 /// The Tauri app's executable. It has its own dictation hook.
 pub const OLD_APP_EXE: &str = "tingskriver.exe";
+
+/// Whether the Tauri app runs now. It reads the same recordings.
+pub fn old_app_is_running() -> bool {
+    old_app_running(process_names())
+}
 
 fn old_app_running(process_names: Vec<String>) -> bool {
     process_names

@@ -72,15 +72,21 @@ impl Delivery {
         })
     }
 
-    pub async fn policy(&self) -> Result<Policy, Error> {
+    /// The user's choices for delivery alone, without the global "Kun lokal".
+    /// Change a choice from this one, so the global switch is not saved here.
+    pub async fn saved_policy(&self) -> Result<Policy, Error> {
         let value: Option<String> =
             sqlx::query_scalar("SELECT value FROM delivery_settings WHERE id = 'policy'")
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(|_| Error::Storage)?;
-        let mut policy: Policy = value
+        value
             .map(|s| serde_json::from_str(&s).map_err(|_| Error::Storage))
-            .unwrap_or(Ok(Policy::default()))?;
+            .unwrap_or(Ok(Policy::default()))
+    }
+
+    pub async fn policy(&self) -> Result<Policy, Error> {
+        let mut policy = self.saved_policy().await?;
         policy.local_only |= crate::privacy::local_only_in(&self.dir)
             .await
             .map_err(|_| Error::Storage)?;

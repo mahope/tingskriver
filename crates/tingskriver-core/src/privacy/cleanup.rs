@@ -97,21 +97,14 @@ async fn finished_folders(pool: &SqlitePool) -> Result<HashMap<String, SystemTim
 /// Delete the meeting audio that is due. The age counts from the newest of the
 /// meeting's creation and the file's last change, so an imported old file does
 /// not vanish the moment it arrives.
-pub async fn run_meetings(
-    pool: &SqlitePool,
-    keep: MeetingRetention,
-    now: SystemTime,
-) -> Result<DeletionReport, String> {
-    delete_due(pool, keep, now, audio_in_use).await
-}
-
-/// `busy` is [`audio_in_use`]; tests pass their own, since the real one sees
-/// every other test in the process.
+///
+/// `busy` includes [`audio_in_use`]; tests pass their own, since the real one
+/// sees every other test in the process.
 async fn delete_due(
     pool: &SqlitePool,
     keep: MeetingRetention,
     now: SystemTime,
-    busy: fn() -> bool,
+    busy: impl Fn() -> bool,
 ) -> Result<DeletionReport, String> {
     let failed = || crate::strings::privacy::CLEANUP_FAILED.to_string();
     let policy = AudioRetention::Meeting(keep);
@@ -146,12 +139,28 @@ async fn delete_due(
 }
 
 /// Run the job with the saved setting. An unreadable setting deletes nothing.
-pub async fn run(dir: &Path, pool: &SqlitePool) -> Result<DeletionReport, String> {
+///
+/// `other_app` says whether the Tauri app runs. It shares the recordings, and
+/// [`audio_in_use`] only sees this process, so nothing is deleted beside it:
+/// `None` means that audio may be due and the job must run again later.
+pub async fn run(
+    dir: &Path,
+    pool: &SqlitePool,
+    other_app: fn() -> bool,
+) -> Result<Option<DeletionReport>, String> {
     let dir = dir.to_path_buf();
     let settings = tokio::task::spawn_blocking(move || super::settings::load(&dir))
         .await
         .map_err(|_| crate::strings::privacy::CLEANUP_FAILED.to_string())??;
-    run_meetings(pool, settings.meeting_audio, SystemTime::now()).await
+    let keep = settings.meeting_audio;
+    if AudioRetention::Meeting(keep).duration().is_some() && other_app() {
+        return Ok(None);
+    }
+    delete_due(pool, keep, SystemTime::now(), || {
+        audio_in_use() || other_app()
+    })
+    .await
+    .map(Some)
 }
 
 #[cfg(test)]
@@ -264,5 +273,24 @@ mod tests {
         assert!(busy.join("audio.mp4").exists());
         assert!(done.join("transcript.json").exists());
         assert!(done.join("notes.md").exists());
+    }
+
+    /// The Tauri app may be retranscribing the same recording.
+    #[tokio::test]
+    async fn nothing_is_deleted_beside_the_old_app() {
+        let root = tempfile::tempdir().unwrap();
+        let pool = database().await;
+        let done = meeting(&pool, root.path(), "done", true).await;
+        let choose = |meeting_audio| {
+            crate::privacy::settings::update(root.path(), |s| s.meeting_audio = meeting_audio)
+                .unwrap()
+        };
+        choose(MeetingRetention::Immediately);
+        let report = run(root.path(), &pool, || true).await.unwrap();
+        assert!(report.is_none());
+        assert!(done.join("audio.mp4").exists());
+        // Nothing to postpone when audio is kept for ever.
+        choose(MeetingRetention::Never);
+        assert!(run(root.path(), &pool, || true).await.unwrap().is_some());
     }
 }

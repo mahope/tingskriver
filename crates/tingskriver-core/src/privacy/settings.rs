@@ -42,11 +42,16 @@ pub fn save(dir: &Path, settings: PrivacySettings) -> Result<(), String> {
 }
 
 /// Change one choice on top of what is saved now, so a caller holding an older
-/// copy never puts the other choices back.
-pub fn update(dir: &Path, change: impl FnOnce(&mut PrivacySettings)) -> Result<(), String> {
-    let mut settings = load(dir)?;
-    change(&mut settings);
-    save(dir, settings)
+/// copy never puts the other choices back. Returns the choices before and after.
+pub fn update(
+    dir: &Path,
+    change: impl FnOnce(&mut PrivacySettings),
+) -> Result<(PrivacySettings, PrivacySettings), String> {
+    let before = load(dir)?;
+    let mut after = before;
+    change(&mut after);
+    save(dir, after)?;
+    Ok((before, after))
 }
 
 #[cfg(test)]

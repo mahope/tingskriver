@@ -23,6 +23,7 @@ catalogue! {
     FUNCTION_DICTATION = "Diktering";
     FUNCTION_POLISH = "Polering af diktering";
     FUNCTION_SUMMARY = "Referat";
+    FUNCTION_MEASUREMENT = "Måling";
     FUNCTION_DELIVERY = "Aflevering af referat";
     FUNCTION_MCP = "AI-værktøjer (MCP)";
     FUNCTION_CALENDAR = "Kalender";
@@ -30,6 +31,7 @@ catalogue! {
 
     DATA_AUDIO = "Lyd";
     DATA_AUDIO_DICTIONARY = "Lyd og ordbog";
+    DATA_SAMPLE = "Din lydprøve";
     DATA_DICTATED_TEXT = "Dikteret tekst";
     DATA_SUMMARY = "Transskript, noter og prompt";
     DATA_DELIVERY = "Transskript, referat, noter og mødeoplysninger";
@@ -86,6 +88,8 @@ catalogue! {
     SETTINGS_UNREADABLE = "Privatlivsindstillingerne kunne ikke læses. Der slettes ikke noget.";
     SETTINGS_SAVE_FAILED = "Privatlivsindstillingerne kunne ikke gemmes";
     CLEANUP_FAILED = "Gammel lyd kunne ikke slettes. Tingskriver prøver igen senere.";
+
+    CLEANUP_OLD_APP = "Valget er gemt, men der slettes ingen mødelyd, så længe den gamle Tingskriver er åben. Når du har lukket den, slettes lyden automatisk.";
 
     LINK_TITLE = "Privatlivsteksten";
     LINK_HELP = "Hele teksten om, hvad der sendes hvorhen, og hvordan du slår det fra";

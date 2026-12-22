@@ -617,16 +617,19 @@ impl Shell {
                         .checked(checked)
                         .disabled(busy)
                         .on_click(move |value, window, cx| {
-                            let mut next = policy;
-                            if index == 0 {
-                                next.local_only = *value;
-                            } else {
-                                next.private = *value;
-                            }
+                            let value = *value;
                             act(
                                 model.clone(),
                                 "",
-                                move |service| async move { service.set_policy(next).await },
+                                move |service| async move {
+                                    let mut next = service.saved_policy().await?;
+                                    if index == 0 {
+                                        next.local_only = value;
+                                    } else {
+                                        next.private = value;
+                                    }
+                                    service.set_policy(next).await
+                                },
                                 window,
                                 cx,
                                 |_, _| {},

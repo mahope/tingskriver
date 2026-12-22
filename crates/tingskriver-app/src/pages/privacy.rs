@@ -100,6 +100,8 @@ impl PrivacyModel {
         };
         if cloud {
             sources.syv_key = true;
+            // The same saved key, so Måling can use it too.
+            sources.provider_keys = vec![tingskriver_core::providers::model::SYV_ID.into()];
             sources.summary = Some((LLMProvider::Claude, None));
             sources.delivery = vec![report::DeliveryTarget {
                 name: "Arkiv".into(),
@@ -250,7 +252,7 @@ fn set_local_only(model: Entity<AppModel>, on: bool, cx: &mut App) {
     });
 }
 
-/// Save one choice and apply it at once: delete what is now due.
+/// Save one choice. A changed deletion choice applies at once.
 fn save(
     model: Entity<AppModel>,
     edit: impl FnOnce(&mut PrivacySettings) + Copy + Send + 'static,
@@ -260,18 +262,24 @@ fn save(
     change(model, cx, move |dir, db| {
         Box::pin(async move {
             let target = dir.clone();
-            tokio::task::spawn_blocking(move || settings::update(&target, edit))
-                .await
-                .map_err(|_| text::SETTINGS_SAVE_FAILED.to_string())??;
-            if let Ok(dictation) = tingskriver_core::dictation::service::get() {
-                dictation.expire_audio().await;
-                dictation.notify_history_changed();
+            let (before, after) =
+                tokio::task::spawn_blocking(move || settings::update(&target, edit))
+                    .await
+                    .map_err(|_| text::SETTINGS_SAVE_FAILED.to_string())??;
+            if after.dictation_audio != before.dictation_audio {
+                if let Ok(dictation) = tingskriver_core::dictation::service::get() {
+                    dictation.expire_audio().await;
+                    dictation.notify_history_changed();
+                }
             }
-            let report = cleanup::run(&dir, db.pool()).await?;
-            if report.failed > 0 {
-                return Err(text::CLEANUP_FAILED.to_string());
+            if after.meeting_audio == before.meeting_audio {
+                return Ok(());
             }
-            Ok(())
+            match cleanup::run(&dir, db.pool(), tingskriver_host::old_app_is_running).await? {
+                None => Err(text::CLEANUP_OLD_APP.to_string()),
+                Some(report) if report.failed > 0 => Err(text::CLEANUP_FAILED.to_string()),
+                Some(_) => Ok(()),
+            }
         })
     });
 }
@@ -279,13 +287,13 @@ fn save(
 fn set_private(model: &Entity<AppModel>, on: bool, cx: &mut App) {
     let mode = private_mode::global();
     if on {
-        let hours = model
-            .read(cx)
-            .settings
-            .privacy
-            .loaded
-            .as_ref()
+        let state = model.read(cx);
+        let shown = state.settings.privacy.loaded.as_ref();
+        // The switch works before the page has read the file; the tray reads
+        // it in the same way.
+        let hours = shown
             .and_then(|l| l.settings)
+            .or_else(|| settings::load(state.app_data_dir.as_ref()?).ok())
             .map_or(0, |s| s.private_hours);
         mode.enable(hours);
     } else {

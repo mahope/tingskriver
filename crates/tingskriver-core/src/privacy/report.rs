@@ -1,7 +1,8 @@
 //! What can leave the machine with the current configuration, as rows for the
 //! Privatliv page and as text to copy. The AI destinations come from
 //! [`super::flows::overview`]; delivery, MCP access, calendar and update check
-//! are added here. No addresses, tokens or paths.
+//! are added here, and so are the services Måling can send a sample to. No
+//! addresses, tokens or paths.
 //!
 //! The rows say what the app does, so the provider chains for meeting
 //! transcription and the assistant are left out: nothing runs them yet. A
@@ -40,6 +41,8 @@ pub struct Sources {
     pub summary: Option<(LLMProvider, Option<String>)>,
     /// A Syv.ai key for dictation is saved.
     pub syv_key: bool,
+    /// Ids of the providers with a saved key, which Måling can call.
+    pub provider_keys: Vec<String>,
     /// Targets delivery may send to now; empty when delivery is blocked.
     pub delivery: Vec<DeliveryTarget>,
     /// What AI tools may read over MCP; `None` while the access is off.
@@ -105,6 +108,34 @@ fn named_provider(id: &str, endpoint: Option<&str>) -> (String, bool) {
     }
 }
 
+/// The services the user can pick on Måling with this configuration; each is
+/// called directly, outside the provider chains. The local models are left out.
+fn measurement_rows(sources: &Sources) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for candidate in crate::measurement::candidates(&sources.config) {
+        let Some(provider) = sources.config.provider(&candidate.provider) else {
+            continue;
+        };
+        let has_key = sources.provider_keys.contains(&provider.id);
+        if !provider.kind.is_remote()
+            || !sources.config.allows(provider)
+            || (provider.kind.requires_key() && !has_key)
+        {
+            continue;
+        }
+        let row = Row {
+            function: text::FUNCTION_MEASUREMENT,
+            data: text::DATA_SAMPLE.into(),
+            destination: provider.name.clone(),
+            leaves: !is_this_machine(&provider.base_url),
+        };
+        if !rows.contains(&row) {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
 pub fn rows(sources: &Sources) -> Vec<Row> {
     let mut rows = vec![Row {
         function: text::FUNCTION_TRANSCRIPTION,
@@ -147,6 +178,7 @@ pub fn rows(sources: &Sources) -> Vec<Row> {
             rows.push(row);
         }
     }
+    rows.extend(measurement_rows(sources));
     for target in &sources.delivery {
         rows.push(Row {
             function: text::FUNCTION_DELIVERY,
@@ -226,9 +258,11 @@ pub async fn gather(
         }
         None => Some((LLMProvider::BuiltInAI, None)),
     };
-    let (syv_key, calendar) = tokio::task::spawn_blocking(|| {
+    let ids: Vec<String> = config.providers.iter().map(|p| p.id.clone()).collect();
+    let (syv_key, provider_keys, calendar) = tokio::task::spawn_blocking(move || {
         (
             crate::dictation::secrets::syv_key().is_some(),
+            ids.into_iter().filter(|id| service.has_key(id)).collect(),
             matches!(crate::calendar::IcsAddress::load(), Ok(Some(_))),
         )
     })
@@ -266,6 +300,7 @@ pub async fn gather(
         dictation,
         summary,
         syv_key,
+        provider_keys,
         delivery: targets,
         calendar,
         update_check,
@@ -408,6 +443,34 @@ mod tests {
             .any(|r| r.data == text::DATA_MCP_METADATA));
         sources.mcp = None;
         assert!(rows(&sources).iter().all(|r| !r.leaves));
+    }
+
+    /// Måling uploads the user's sample to the service they pick, also when
+    /// everything else is local.
+    #[test]
+    fn measurement_shows_the_services_it_can_call() {
+        use crate::providers::model::{custom_provider, OPENAI_ID};
+        let mut sources = Sources::default();
+        assert!(rows(&sources).iter().all(|r| !r.leaves));
+
+        sources.provider_keys = vec![OPENAI_ID.into()];
+        // Custom endpoints work without a key, here on this machine.
+        let mut own = custom_provider("egen", "Egen server", "http://127.0.0.1:9000/v1");
+        own.transcription_model = Some("whisper".into());
+        sources.config.providers.push(own);
+        let shown = rows(&sources);
+        let measured: Vec<_> = destinations(&shown)
+            .into_iter()
+            .filter(|(function, ..)| *function == text::FUNCTION_MEASUREMENT)
+            .map(|(_, destination, leaves)| (destination, leaves))
+            .collect();
+        assert_eq!(measured, [("OpenAI", true), ("Egen server", false)]);
+        assert!(!as_text(&shown, false, false).contains(text::FLOWS_NOTHING_LEAVES));
+
+        sources.config.local_only = true;
+        assert!(rows(&sources)
+            .iter()
+            .all(|r| r.function != text::FUNCTION_MEASUREMENT));
     }
 
     /// The default chains name Syv.ai for meeting transcription, but the app

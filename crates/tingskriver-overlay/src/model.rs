@@ -233,8 +233,6 @@ impl Pill {
         self.apply_visibility(now, previous)
     }
 
-    /// A prompt is (not) held back by Focus Assist. The pill shows a mark
-    /// while it is visible; hidden, there is nothing to redraw.
     /// While private, listening and processing show a lock.
     pub fn set_private(&mut self, private: bool) -> Change {
         if self.private == private {
@@ -248,6 +246,8 @@ impl Pill {
         }
     }
 
+    /// A prompt is (not) held back by Focus Assist. The pill shows a mark
+    /// while it is visible; hidden, there is nothing to redraw.
     pub fn set_prompt_held(&mut self, held: bool) -> Change {
         if self.prompt_held == held {
             return Change::None;

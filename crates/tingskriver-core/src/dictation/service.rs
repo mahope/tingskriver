@@ -378,11 +378,12 @@ impl Service {
     }
 
     /// Delete the recordings that are due. Also called when the setting
-    /// changes, so it applies at once.
+    /// changes, so it applies at once. An unreadable setting deletes nothing.
     pub async fn expire_audio(&self) {
         let keep_ms = match self.audio_retention() {
             Some(DictationRetention::Immediately) => 0,
-            _ => super::store::AUDIO_RETENTION_MS,
+            Some(DictationRetention::Hours24) => super::store::AUDIO_RETENTION_MS,
+            None => return,
         };
         match self.store.expire_audio(now_ms(), keep_ms).await {
             Ok(paths) => self.delete_files(paths),
@@ -1364,8 +1365,6 @@ impl Service {
             polish_ms.map(|ms| ms.to_string()).unwrap_or_else(|| "-".to_string()),
             steps.insert_ms,
         );
-            }
-            if !private {
                 self.record_timing(NewTiming {
                     created_at: now_ms(),
                     provider: transcript.engine.as_str(),
@@ -1978,6 +1977,49 @@ mod tests {
             files,
             timings,
         )
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_privacy_file_deletes_no_dictation_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = Service::open_for_test(
+            Arc::new(TestHost(dir.path().into())),
+            Arc::new(TestOverlay),
+            Arc::new(PendingBackend::default()),
+        )
+        .await
+        .unwrap();
+        let folder = dir.path().join("dictation_audio");
+        std::fs::create_dir_all(&folder).unwrap();
+        let audio = folder.join("old.wav");
+        std::fs::write(&audio, b"synthetic").unwrap();
+        let old = now_ms() - 2 * crate::dictation::store::AUDIO_RETENTION_MS;
+        service
+            .store
+            .add_history(crate::dictation::store::NewHistoryEntry {
+                created_at: old,
+                text: "syntetisk".into(),
+                app: None,
+                style: "normal".into(),
+                engine: "local".into(),
+                provider: None,
+                syv_model: None,
+                language: None,
+                fallback_reason: None,
+                latency_ms: 0,
+                audio_ms: 0,
+                insert_method: None,
+                audio_path: Some(audio.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+        let settings = dir.path().join(crate::privacy::settings::FILE);
+        std::fs::write(&settings, b"{").unwrap();
+        service.expire_audio().await;
+        assert!(audio.exists());
+        std::fs::remove_file(&settings).unwrap();
+        service.expire_audio().await;
+        assert!(!audio.exists());
     }
 
     #[tokio::test]
