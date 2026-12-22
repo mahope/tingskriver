@@ -61,7 +61,12 @@ tracks and jobs skip those providers until their deadline, also after restart.
 Results are committed before the completed event. A crash in that interval
 leaves a completed version, which the host can retrieve on startup.
 
-Microphone requests never ask for diarization; system requests do. The shared
+Microphone requests ask for diarization only when `JobSpec.in_room` is set
+("Møde i lokalet"); system requests always do. An in-room microphone track is
+labelled "Taler N" instead of the microphone label, or "Ukendt taler" when the
+provider delivers no speakers (no key, local model). Nothing in the app sets
+`in_room` yet: the per-recording switch and the default per source are UI work
+that follows the host wiring of this queue (issue #90). The shared
 client only sends `diarize` to providers that support it. Both use the explicit
 language and `/audio/transcriptions`, never the translation endpoint. Requests
 use `verbose_json` independently of diarization; nonempty text without valid
@@ -98,11 +103,12 @@ same chunk (same `offset_ms`), the new result is reconciled with it
   Everyone else gets the lowest number no old speaker used, so a number never
   silently changes owner and a speaker below 0.6 stays unnamed.
 - Names confirmed with `set_speaker_name(job_id, number, name)` and corrections
-  stored with `add_speaker_correction` are copied to the new version in the
+  stored with `add_speaker_correction(job_id, track, correction)` are copied to the new version in the
   same transaction as the result. The current version, names and corrections
   are read within that transaction too, so confirmations saved before it starts
   are included. A correction is moved to a new segment when
-  it covers at least 0.6 of it, and overrides the provider's clustering.
+  it covers at least 0.6 of it on the same track, and overrides the provider's
+  clustering.
 - If the new text loses at least 200 letters/digits and keeps under 50 %, the
   result is stored as a version with `rejected` (`reason: "truncated"` and a
   Danish `message`) and is never current. `current_version(meeting, offset)`
@@ -110,7 +116,10 @@ same chunk (same `offset_ms`), the new result is reconciled with it
   tells the UI to show the message. The comparison is Unicode-aware (æøå count).
   The `completed` queue event (and `statuses()`) carries the same Danish text
   in `rejected`, so the host can show it without reading the stored result.
-- Only system segments labelled "Taler N" are renumbered; an undiarised system
+- In an in-room version the microphone's speakers are renumbered too. Speakers
+  are only matched within their own track.
+- Only system segments (and in-room microphone segments) labelled "Taler N"
+  are renumbered; an undiarised system
   side ("Ukendt taler") is left as is, and corrections do not apply to it.
   Names and corrections are copied as they are, also for numbers the new
   version does not use, so a later rerun can map back to them.

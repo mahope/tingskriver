@@ -20,6 +20,11 @@ pub struct Segment {
 pub struct MergeConfig {
     pub mikrofon_label: String,
     pub system_diariseret: bool,
+    /// Several people share the microphone (a meeting in one room), so its
+    /// segments are numbered like system speakers instead of `Taler::Mig`.
+    pub mikrofon_delt: bool,
+    /// Only used when `mikrofon_delt` is set.
+    pub mikrofon_diariseret: bool,
     pub ukendt_label: String,
 }
 
@@ -28,6 +33,8 @@ impl Default for MergeConfig {
         Self {
             mikrofon_label: DEFAULT_MICROPHONE_LABEL.into(),
             system_diariseret: false,
+            mikrofon_delt: false,
+            mikrofon_diariseret: false,
             ukendt_label: DEFAULT_UNKNOWN_LABEL.into(),
         }
     }
@@ -51,10 +58,20 @@ impl Taler {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
 pub enum Kilde {
     Mikrofon,
     System,
+}
+
+impl Kilde {
+    /// The name of the track in stored versions and corrections.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mikrofon => "microphone",
+            Self::System => "system",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,15 +97,21 @@ pub fn merge(mic: &[Segment], system: &[Segment], config: &MergeConfig) -> Vec<M
     let mut speakers = HashMap::new();
     let mut output = Vec::with_capacity(ordered.len());
     for (s, kilde) in ordered {
-        let taler = if kilde == Kilde::Mikrofon {
+        let diariseret = match kilde {
+            Kilde::Mikrofon => config.mikrofon_diariseret,
+            Kilde::System => config.system_diariseret,
+        };
+        let taler = if kilde == Kilde::Mikrofon && !config.mikrofon_delt {
             Taler::Mig
         } else if let Some(id) = s
             .taler
             .as_deref()
-            .filter(|id| config.system_diariseret && !id.trim().is_empty())
+            .filter(|id| diariseret && !id.trim().is_empty())
         {
+            // Each track is diarised on its own, so the same id on the two
+            // tracks means two different speakers.
             let next = speakers.len() + 1;
-            Taler::Nummereret(*speakers.entry(id).or_insert(next))
+            Taler::Nummereret(*speakers.entry((kilde, id)).or_insert(next))
         } else {
             Taler::Ukendt
         };

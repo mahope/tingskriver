@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::transcript_merge::reconcile::Correction;
+use crate::transcript_merge::{reconcile::Correction, Kilde};
 use anyhow::{ensure, Result};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,10 @@ pub struct JobSpec {
     #[serde(default)]
     pub extra_languages: Vec<String>,
     pub offset_ms: u64,
+    /// "Møde i lokalet": several people share the microphone, so that track is
+    /// diarised too and labelled "Taler N" instead of the microphone label.
+    #[serde(default)]
+    pub in_room: bool,
     /// Optional snapshot for "run again with another provider". Never keys.
     pub providers: Option<crate::providers::ProvidersConfig>,
     #[serde(default)]
@@ -37,6 +41,7 @@ impl JobSpec {
             language: "da".into(),
             extra_languages: Vec::new(),
             offset_ms: 0,
+            in_room: false,
             providers: None,
             hotwords: Default::default(),
         }
@@ -115,7 +120,9 @@ impl Queue {
                 PRIMARY KEY(job_id, speaker)
             );
             CREATE TABLE IF NOT EXISTS transcription_speaker_corrections (
-                job_id TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
+                job_id TEXT NOT NULL,
+                source TEXT NOT NULL CHECK(source IN ('microphone','system')),
+                start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
                 speaker INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS transcription_speaker_corrections_job
@@ -245,9 +252,9 @@ impl Queue {
                 sqlx::query("INSERT OR REPLACE INTO transcription_speaker_names (job_id,speaker,name) VALUES (?,?,?)")
                     .bind(&job.id).bind(*number as i64).bind(name).execute(&mut *tx).await?;
             }
-            for c in corrections {
-                sqlx::query("INSERT INTO transcription_speaker_corrections (job_id,start_ms,end_ms,speaker) VALUES (?,?,?,?)")
-                    .bind(&job.id).bind(c.start_ms as i64).bind(c.slut_ms as i64)
+            for (source, c) in corrections {
+                sqlx::query("INSERT INTO transcription_speaker_corrections (job_id,source,start_ms,end_ms,speaker) VALUES (?,?,?,?,?)")
+                    .bind(&job.id).bind(source.as_str()).bind(c.start_ms as i64).bind(c.slut_ms as i64)
                     .bind(c.nummer as i64).execute(&mut *tx).await?;
             }
         }
@@ -282,32 +289,43 @@ impl Queue {
             .collect()
     }
 
-    /// Record that the user assigned a stretch of the meeting to a speaker.
-    pub async fn add_speaker_correction(&self, job_id: &str, correction: Correction) -> Result<()> {
+    /// Record that the user assigned a stretch of one track to a speaker. Both
+    /// tracks can have speech at the same time, so the time alone is not enough.
+    pub async fn add_speaker_correction(
+        &self,
+        job_id: &str,
+        source: Kilde,
+        correction: Correction,
+    ) -> Result<()> {
         ensure!(correction.start_ms < correction.slut_ms, "Empty correction");
-        sqlx::query("INSERT INTO transcription_speaker_corrections (job_id,start_ms,end_ms,speaker) VALUES (?,?,?,?)")
-            .bind(job_id).bind(correction.start_ms as i64).bind(correction.slut_ms as i64)
+        sqlx::query("INSERT INTO transcription_speaker_corrections (job_id,source,start_ms,end_ms,speaker) VALUES (?,?,?,?,?)")
+            .bind(job_id).bind(source.as_str()).bind(correction.start_ms as i64).bind(correction.slut_ms as i64)
             .bind(correction.nummer as i64).execute(&self.pool).await?;
         Ok(())
     }
 
-    pub async fn speaker_corrections(&self, job_id: &str) -> Result<Vec<Correction>> {
+    pub async fn speaker_corrections(&self, job_id: &str) -> Result<Vec<(Kilde, Correction)>> {
         Self::speaker_corrections_on(&mut *self.pool.acquire().await?, job_id).await
     }
 
     async fn speaker_corrections_on(
         connection: &mut SqliteConnection,
         job_id: &str,
-    ) -> Result<Vec<Correction>> {
-        let rows = sqlx::query("SELECT start_ms,end_ms,speaker FROM transcription_speaker_corrections WHERE job_id=? ORDER BY rowid")
+    ) -> Result<Vec<(Kilde, Correction)>> {
+        let rows = sqlx::query("SELECT source,start_ms,end_ms,speaker FROM transcription_speaker_corrections WHERE job_id=? ORDER BY rowid")
             .bind(job_id).fetch_all(connection).await?;
         rows.into_iter()
             .map(|r| {
-                Ok(Correction {
+                let source = match r.try_get::<&str, _>("source")? {
+                    "system" => Kilde::System,
+                    _ => Kilde::Mikrofon,
+                };
+                let correction = Correction {
                     start_ms: r.try_get::<i64, _>("start_ms")? as u64,
                     slut_ms: r.try_get::<i64, _>("end_ms")? as u64,
                     nummer: r.try_get::<i64, _>("speaker")? as usize,
-                })
+                };
+                Ok((source, correction))
             })
             .collect()
     }
