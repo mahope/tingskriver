@@ -14,7 +14,7 @@ pub const TRUNCATION_MIN_LOST_CHARS: usize = 200;
 /// ...and keep less than this share of the previous letters/digits.
 pub const TRUNCATION_MAX_KEPT_RATIO: f64 = 0.5;
 
-/// One stretch of a numbered speaker ("Taler N") on the system channel.
+/// One stretch of a numbered speaker ("Taler N") on one track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpeakerSpan {
     pub start_ms: u64,

@@ -103,11 +103,12 @@ same chunk (same `offset_ms`), the new result is reconciled with it
   Everyone else gets the lowest number no old speaker used, so a number never
   silently changes owner and a speaker below 0.6 stays unnamed.
 - Names confirmed with `set_speaker_name(job_id, number, name)` and corrections
-  stored with `add_speaker_correction` are copied to the new version in the
+  stored with `add_speaker_correction(job_id, track, correction)` are copied to the new version in the
   same transaction as the result. The current version, names and corrections
   are read within that transaction too, so confirmations saved before it starts
   are included. A correction is moved to a new segment when
-  it covers at least 0.6 of it, and overrides the provider's clustering.
+  it covers at least 0.6 of it on the same track, and overrides the provider's
+  clustering.
 - If the new text loses at least 200 letters/digits and keeps under 50 %, the
   result is stored as a version with `rejected` (`reason: "truncated"` and a
   Danish `message`) and is never current. `current_version(meeting, offset)`

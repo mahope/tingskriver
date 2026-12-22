@@ -5,6 +5,7 @@ use crate::providers::{
 use std::{sync::Arc, time::Duration};
 
 use crate::providers::fake_server;
+use crate::transcript_merge::{reconcile::SpeakerSpan, Kilde};
 
 fn service(dir: &std::path::Path) -> ProviderService {
     ProviderService::new(dir, Arc::new(MemoryKeyStore::default()))
@@ -874,7 +875,8 @@ async fn manual_corrections_move_to_the_new_words() {
     queue
         .add_speaker_correction(
             &first,
-            crate::transcript_merge::reconcile::SpeakerSpan {
+            Kilde::System,
+            SpeakerSpan {
                 start_ms: 10_000,
                 slut_ms: 20_000,
                 nummer: 2,
@@ -1244,6 +1246,37 @@ async fn turning_in_room_off_does_not_hand_room_names_to_remote_speakers() {
         1,
     )
     .await;
+    let version = queue.current_version("m", 0).await.unwrap().unwrap();
+    assert_eq!(speakers(&version), ["Mig", "Taler 2"]);
+}
+
+#[tokio::test]
+async fn a_correction_stays_on_its_own_track() {
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::open_memory().await.unwrap();
+    // One person in the room and one remote talk at the same time.
+    let mic = [(0.0, 10.0, "Hej", Some("a"))];
+    let system = [(0.0, 10.0, "Dav", Some("b"))];
+    let (first, _) = run_two_tracks(&queue, dir.path(), true, &mic, &system, 0).await;
+    let correction = SpeakerSpan {
+        start_ms: 0,
+        slut_ms: 10_000,
+        nummer: 3,
+    };
+    queue
+        .add_speaker_correction(&first, Kilde::Mikrofon, correction)
+        .await
+        .unwrap();
+    let (second, _) = run_two_tracks(&queue, dir.path(), true, &mic, &system, 1).await;
+    let version = queue.current_version("m", 0).await.unwrap().unwrap();
+    assert_eq!(speakers(&version), ["Taler 3", "Taler 2"]);
+    assert_eq!(
+        queue.speaker_corrections(&second).await.unwrap(),
+        [(Kilde::Mikrofon, correction)]
+    );
+    // Without the room setting the microphone is one person again, and the
+    // room correction must not move to the remote speaker.
+    run_two_tracks(&queue, dir.path(), false, &mic, &system, 2).await;
     let version = queue.current_version("m", 0).await.unwrap().unwrap();
     assert_eq!(speakers(&version), ["Mig", "Taler 2"]);
 }

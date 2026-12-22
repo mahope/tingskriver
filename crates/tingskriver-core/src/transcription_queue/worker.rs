@@ -202,12 +202,17 @@ where
     let system = system
         .map(|t| segments(t, job.spec.offset_ms))
         .unwrap_or_default();
-    let merged: Vec<_> = merge(&mic, &system, &config).into_iter().map(|s| json!({
-        "startMs": s.start_ms, "endMs": s.slut_ms, "text": s.tekst,
-        "speaker": s.taler.label(&config), "speakersMissing": s.taler_mangler,
-        "overlap": s.overlapper,
-        "source": match s.kilde { crate::transcript_merge::Kilde::Mikrofon => "microphone", crate::transcript_merge::Kilde::System => "system" },
-    })).collect();
+    let merged: Vec<_> = merge(&mic, &system, &config)
+        .into_iter()
+        .map(|s| {
+            json!({
+                "startMs": s.start_ms, "endMs": s.slut_ms, "text": s.tekst,
+                "speaker": s.taler.label(&config), "speakersMissing": s.taler_mangler,
+                "overlap": s.overlapper,
+                "source": s.kilde.as_str(),
+            })
+        })
+        .collect();
     Ok(
         json!({"tracks": tracks, "segments": merged, "language": job.spec.language, "inRoom": job.spec.in_room}),
     )

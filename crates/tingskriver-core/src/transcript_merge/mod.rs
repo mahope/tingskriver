@@ -64,6 +64,16 @@ pub enum Kilde {
     System,
 }
 
+impl Kilde {
+    /// The name of the track in stored versions and corrections.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mikrofon => "microphone",
+            Self::System => "system",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedSegment {
     pub start_ms: u64,
