@@ -250,10 +250,9 @@ the tray says so.
    Ctrl+Win and release: the pill appears and goes, the Start menu does not
    open. Then press Win+E (Explorer opens) and Win+D (desktop shows), and
    press Win alone (Start opens). Repeat after a dictation.
-3. **Tray colour.** Watch the tray icon while a recording starts and stops
-   (when the GPUI meeting page exists; until then, the Tauri app's recording
-   does not show here). The dot turns red at start and disappears at stop
-   without a noticeable delay.
+3. **Tray colour.** Right-click the tray icon, choose Ny optagelse, then
+   Stop optagelse. The dot turns red at start and disappears at stop without
+   a noticeable delay.
 4. **Second start.** With the app running (window closed to the tray), start
    the exe again: no new process in Task Manager, the window appears.
 5. **Shortcut changed while running.** Edit
