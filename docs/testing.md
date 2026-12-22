@@ -43,6 +43,7 @@ cargo build --release --locked -p tingskriver-core --example recording_soak
 python3 scripts/recording-soak.py --binary target/release/examples/recording_soak --output "$(mktemp -d)" --seconds 8 --interval 1   # hurtig soak
 cargo test --locked -p tingskriver-overlay
 cargo test --locked -p tingskriver-host
+cargo test --locked -p tingskriver-app --features screenshot-tests --lib   # også vinduestestene; uden featuren springes de over
 bash scripts/check-async-io-guard.sh
 python3 scripts/check-gpui-lock.py
 cargo deny --locked check licenses bans

@@ -19,6 +19,7 @@ GPUI-appen: skallen, navigation og skærme. Skallens status og GPUI-versionslås
 ## Invarianter
 
 - GPUI-trådens event loop blokeres aldrig. Core kaldes kun fra appens egen tokio-runtime, aldrig fra UI-tråden.
+- Et vindue opdateres udefra gennem `AnyWindowHandle`, aldrig `WindowHandle<Root>::update`: den låser `Root`, og `push_notification`, `open_dialog` og `close_dialog` læser `Root` igen. Det er en panik, og på Windows lukker den appen (#311).
 - Der er én version af `gpui*` i `Cargo.lock`, og den matcher gpui-components egen lås. Opgradér kun GPUI sammen med gpui-component (`scripts/check-gpui-lock.py`).
 - Ny brugertekst er dansk med æøå og kommer fra `tingskriver_core::strings`.
 - Nye skærme har tastatur- og skærmlæserstøtte, lys og mørk tilstand, tom tilstand og fejltilstand.
@@ -27,4 +28,4 @@ GPUI-appen: skallen, navigation og skærme. Skallens status og GPUI-versionslås
 
 ## Test
 
-Windows er hovedplatformen; byg og kør dér. Fra Linux: `cargo xwin check --target x86_64-pc-windows-msvc -p tingskriver-app`. Det, der kun kan prøves med en rigtig skærm, skrives som manuel testplan i PR'en ([docs/testing.md](../../docs/testing.md)).
+Windows er hovedplatformen; byg og kør dér. Fra Linux: `cargo xwin check --target x86_64-pc-windows-msvc -p tingskriver-app`. Vinduestests uden skærm (`src/ui/window_tests.rs`): `cargo test --locked -p tingskriver-app --features screenshot-tests --lib`. Det, der kun kan prøves med en rigtig skærm, skrives som manuel testplan i PR'en ([docs/testing.md](../../docs/testing.md)).

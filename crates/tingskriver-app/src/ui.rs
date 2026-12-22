@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, relative, size, AnyElement, App, Bounds, Context, Entity, FontWeight, Global,
-    Pixels, SharedString, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowOptions,
+    div, prelude::*, relative, size, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity,
+    FontWeight, Global, Pixels, SharedString, Subscription, Task, TitlebarOptions, Window,
+    WindowBounds, WindowOptions,
 };
 use gpui_component::{
     h_flex,
@@ -122,6 +122,50 @@ impl AppModel {
         .with_languages_loaded()
     }
 
+    /// Fixed shared state for raster and window tests: no data folder, no
+    /// recorder and no host.
+    #[cfg(feature = "screenshot-tests")]
+    pub(crate) fn fixture(page: Page, db: DbState, runtime: Handle) -> Self {
+        AppModel {
+            db,
+            app_data_dir: None,
+            log_path: Some(PathBuf::from("fixtures/tingskriver.log")),
+            runtime,
+            meeting_jobs: Vec::new(),
+            clock: StartupClock::start(),
+            start_page: page,
+            report_first_frame: false,
+            display_version: "0.0.0-test",
+            about_metadata: Some(crate::about::metadata_with(
+                "0.0.0-test",
+                "2026-01-01",
+                "0000000000000000000000000000000000000000",
+                "test",
+                "x86_64",
+            )),
+            interrupted: None,
+            mcp_access: Some(tingskriver_core::mcp::Access::default()),
+            mcp_message: String::new(),
+            mcp_controls: Some(tingskriver_core::mcp::Settings::default()),
+            mcp_pending: false,
+            mcp_running: 0,
+            mcp_log: None,
+            sharing_meetings: None,
+            sharing_pending: false,
+            languages: Default::default(),
+            language_error: None,
+            rerun_comparison: None,
+            mcp_server: Some(std::path::PathBuf::from("/opt/tingskriver/tingskriver-mcp")),
+            settings: crate::pages::settings::SettingsModel {
+                // Nothing set up yet: Kun lokal on, no targets, no jobs.
+                delivery: crate::pages::settings_delivery::DeliveryModel::fixture(),
+                ..Default::default()
+            },
+            recorder: None,
+            host: None,
+        }
+    }
+
     /// Reads the saved language settings. A broken file is shown on the
     /// settings page and the defaults stay in use until the user saves.
     fn with_languages_loaded(mut self) -> Self {
@@ -185,7 +229,10 @@ impl AppModel {
 
 struct Globals {
     model: Entity<AppModel>,
-    main_window: Option<WindowHandle<Root>>,
+    /// Untyped on purpose: `WindowHandle<Root>::update` holds `Root` while the
+    /// closure runs, and gpui-component's notifications and dialogs read
+    /// `Root` again. That panics, and on Windows it aborts the app (#311).
+    main_window: Option<AnyWindowHandle>,
     shell: Option<gpui::WeakEntity<Shell>>,
 }
 
@@ -527,7 +574,7 @@ pub fn show_mcp_action(action: String, cx: &mut App) {
     }
 }
 
-fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Root>> {
+fn open_main_window(cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     let state_path = model(cx)
         .read(cx)
         .app_data_dir
@@ -543,7 +590,7 @@ fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Root>> {
         )
     });
 
-    cx.open_window(
+    let handle = cx.open_window(
         WindowOptions {
             window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {
@@ -571,7 +618,8 @@ fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Root>> {
             });
             cx.new(|cx| Root::new(shell, window, cx))
         },
-    )
+    )?;
+    Ok(handle.into())
 }
 
 /// What the content area shows next to the sidebar. Meetings are not a
@@ -706,44 +754,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let model = cx.new(|_| AppModel {
-            db,
-            app_data_dir: None,
-            log_path: Some(PathBuf::from("fixtures/tingskriver.log")),
-            runtime,
-            meeting_jobs: Vec::new(),
-            clock: StartupClock::start(),
-            start_page: page,
-            report_first_frame: false,
-            display_version: "0.0.0-test",
-            about_metadata: Some(crate::about::metadata_with(
-                "0.0.0-test",
-                "2026-01-01",
-                "0000000000000000000000000000000000000000",
-                "test",
-                "x86_64",
-            )),
-            interrupted: None,
-            mcp_access: Some(tingskriver_core::mcp::Access::default()),
-            mcp_message: String::new(),
-            mcp_controls: Some(tingskriver_core::mcp::Settings::default()),
-            mcp_pending: false,
-            mcp_running: 0,
-            mcp_log: None,
-            sharing_meetings: None,
-            sharing_pending: false,
-            languages: Default::default(),
-            language_error: None,
-            rerun_comparison: None,
-            mcp_server: Some(std::path::PathBuf::from("/opt/tingskriver/tingskriver-mcp")),
-            settings: crate::pages::settings::SettingsModel {
-                // Nothing set up yet: Kun lokal on, no targets, no jobs.
-                delivery: crate::pages::settings_delivery::DeliveryModel::fixture(),
-                ..Default::default()
-            },
-            recorder: None,
-            host: None,
-        });
+        let model = cx.new(|_| AppModel::fixture(page, db, runtime));
         crate::onboarding::set_fixture(
             match variant {
                 FixtureVariant::OnboardingWelcome => Some(crate::onboarding::Step::Welcome),
@@ -1141,6 +1152,9 @@ pub(crate) fn loading(text: &str, cx: &App) -> AnyElement {
         .child(text.to_string())
         .into_any_element()
 }
+
+#[cfg(all(test, feature = "screenshot-tests"))]
+mod window_tests;
 
 #[cfg(test)]
 mod tests {
