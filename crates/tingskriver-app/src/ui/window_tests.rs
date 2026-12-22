@@ -177,8 +177,9 @@ fn shell_is_recording(cx: &mut TestAppContext) -> bool {
     })
 }
 
-/// 20 recordings in a row. `show_window` is what the tray and the shortcut
-/// do before they start the recorder; the button in the window does not.
+/// 20 recordings in a row. `show_window` shows the window first, as the
+/// `Request::NewRecording` branch in `lib.rs` does for the tray and the
+/// shortcut. That branch itself is not run here; try it on Windows.
 fn record_20_times(cx: &mut TestAppContext, show_window: bool) {
     cx.executor().allow_parking();
     let runtime = runtime();
@@ -236,6 +237,6 @@ fn recording_20_times_from_the_window_never_reenters_root(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn recording_20_times_from_the_tray_or_a_shortcut_never_reenters_root(cx: &mut TestAppContext) {
+fn recording_20_times_with_the_window_shown_first_never_reenters_root(cx: &mut TestAppContext) {
     record_20_times(cx, true);
 }
