@@ -68,7 +68,7 @@ shows four synthetic dictations (UTC times, compare
 fields. `about` (`Page::About`) is the About dialog over the home screen, and
 `update-available` the update dialog with a downloaded update (`0.0.1-test`).
 `privacy` is Privatliv with everything local, `privacy-cloud` with cloud
-providers, delivery, calendar and private mode, and `privacy-confirm` the
+providers (also for Måling), delivery, calendar and private mode, and `privacy-confirm` the
 warning before meeting audio is deleted. `privacy-controls`
 and `privacy-end` are the cloud configuration scrolled to the switches and to
 the deletion choices and link.
