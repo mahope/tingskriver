@@ -74,6 +74,17 @@ impl MeetingsRepository {
         }
     }
 
+    /// The meeting whose recording is in `folder`, if it is saved already.
+    pub async fn id_for_folder(
+        pool: &SqlitePool,
+        folder: &str,
+    ) -> Result<Option<String>, SqlxError> {
+        sqlx::query_scalar("SELECT id FROM meetings WHERE folder_path = ? LIMIT 1")
+            .bind(folder)
+            .fetch_optional(pool)
+            .await
+    }
+
     pub async fn get_meeting(
         pool: &SqlitePool,
         meeting_id: &str,

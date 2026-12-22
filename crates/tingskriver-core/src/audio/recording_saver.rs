@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::host::{HostExt, HostHandle};
 
 use super::audio_processing::create_meeting_folder;
-use super::finalize::{finalize_raw_tracks, AudioSaveStatus, MIXED_FILE, RAW_DIR};
+use super::finalize::{finalize_after_stop, AudioSaveStatus, MIXED_FILE, RAW_DIR};
 use super::recording_writer::{spawn_writer, StorageSender, WriterHandle, WriterObserver};
 use super::track_writer::StorageErrorKind;
 
@@ -418,7 +418,9 @@ impl RecordingSaver {
         }
 
         if let Some(folder) = self.meeting_folder.clone() {
-            spawn_finalize(app.clone(), folder);
+            if app.encodes_recordings() {
+                encode_in_background(app.clone(), folder);
+            }
         }
 
         // Clean up transcript segments
@@ -454,13 +456,14 @@ impl RecordingSaver {
     }
 }
 
-/// Encode and verify the final files after stop, off the stop path.
-fn spawn_finalize(app: HostHandle, folder: PathBuf) {
+/// Encode and verify the final files after stop, off the stop path, and emit
+/// `recording-audio-finalized`.
+pub fn encode_in_background(app: HostHandle, folder: PathBuf) {
     tokio::spawn(async move {
         let job_folder = folder.clone();
         let outcome = tokio::task::spawn_blocking(move || {
             let ffmpeg = super::ffmpeg::find_ffmpeg_path();
-            finalize_raw_tracks(&job_folder, ffmpeg.as_deref())
+            finalize_after_stop(&job_folder, ffmpeg.as_deref())
         })
         .await;
         let payload = match outcome {

@@ -20,10 +20,12 @@ use gpui::{
     Window,
 };
 use gpui_component::{
-    dialog::DialogFooter, h_flex, notification::Notification, v_flex, Icon, WindowExt,
+    dialog::DialogFooter, h_flex, notification::Notification, v_flex, Disableable as _, Icon,
+    WindowExt,
 };
 use gpui_kit_assets::IconName;
 use tingskriver_core::strings;
+use tingskriver_host::recorder::UpdateMoment;
 
 use crate::about::UpdateStatus;
 use crate::assets;
@@ -551,9 +553,9 @@ pub(crate) fn check_outcome(status: &UpdateStatus) -> CheckOutcome {
 }
 
 /// The update dialog (`UpdateDialog.tsx`) for a found, downloading or
-/// failed update. The app downloads updates itself and installs them at
-/// the next start, so there is no "Hent og installér" step: the dialog
-/// says where the update is and closes with "Luk".
+/// failed update. The app downloads updates itself, so Tauri's "Hent og
+/// installér" is "Installér og genstart" here; without it the update is
+/// installed at the next start. A recording goes on during the restart.
 pub(crate) fn open_update(
     status: UpdateStatus,
     current: &'static str,
@@ -587,7 +589,12 @@ pub(crate) fn open_update(
     };
     let error = matches!(status, UpdateStatus::Failed { .. }).then(|| status.label());
     let ready = matches!(status, UpdateStatus::ReadyAtRestart { .. });
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        // Read on every draw: a recording may start or stop meanwhile.
+        let moment = crate::ui::recorder(cx)
+            .map(|recorder| recorder.update_moment())
+            .unwrap_or(UpdateMoment::Free);
+        let install = InstallButton::new(moment, crate::update::is_installing());
         let row = |label: &'static str, value: String, accent: bool| {
             h_flex()
                 .justify_between()
@@ -635,7 +642,7 @@ pub(crate) fn open_update(
                             div()
                                 .text_center()
                                 .text_color(palette.muted_foreground)
-                                .child(strings::UPDATE_AT_RESTART),
+                                .child(install.hint),
                         )
                     })
                     .when_some(error.clone(), |body, error| {
@@ -658,13 +665,69 @@ pub(crate) fn open_update(
                     }),
             )
             .footer(
-                DialogFooter::new().child(
-                    controls::button("update-close", Variant::Outline)
-                        .label(strings::UPDATE_CLOSE)
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                ),
+                DialogFooter::new()
+                    .child(
+                        controls::button("update-close", Variant::Outline)
+                            .label(strings::UPDATE_CLOSE)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .when(ready, |footer| {
+                        footer.child(
+                            controls::button("update-install", Variant::Primary)
+                                .label(install.label)
+                                .disabled(!install.enabled)
+                                .on_click(|_, window, cx| install_update(window, cx)),
+                        )
+                    }),
             )
     });
+}
+
+/// The install button of the update dialog and the line above it.
+#[derive(Debug, PartialEq, Eq)]
+struct InstallButton {
+    label: &'static str,
+    enabled: bool,
+    hint: &'static str,
+}
+
+impl InstallButton {
+    fn new(moment: UpdateMoment, installing: bool) -> InstallButton {
+        let recording = moment == UpdateMoment::RecordingContinues;
+        InstallButton {
+            label: match (installing, recording) {
+                (false, _) => strings::UPDATE_INSTALL,
+                (true, false) => strings::UPDATE_INSTALLING,
+                (true, true) => strings::UPDATE_INSTALLING_RECORDING,
+            },
+            enabled: !installing && moment != UpdateMoment::Wait,
+            hint: match moment {
+                UpdateMoment::Free => strings::UPDATE_AT_RESTART,
+                UpdateMoment::RecordingContinues => strings::UPDATE_RECORDING_CONTINUES,
+                UpdateMoment::Wait => strings::UPDATE_WAITS_FOR_RECORDING,
+            },
+        }
+    }
+}
+
+/// "Installér og genstart": hand over to the updater and quit. The recording,
+/// if one runs, is not stopped.
+fn install_update(window: &mut Window, cx: &mut App) {
+    let installing = cx.background_spawn(async { crate::update::install_now() });
+    window
+        .spawn(cx, async move |cx| {
+            let result = installing.await;
+            let _ = cx.update(|window, cx| match result {
+                // The button's text is drawn before the app goes.
+                Ok(()) => {
+                    window.refresh();
+                    cx.defer(|cx| cx.quit());
+                }
+                Err(_) => window
+                    .push_notification(Notification::error(strings::UPDATE_INSTALL_FAILED), cx),
+            });
+        })
+        .detach();
 }
 
 /// Show "Opdatering klar" with "Se detaljer" once the background updater
@@ -741,6 +804,23 @@ mod tests {
             check_outcome(&UpdateStatus::NoReleaseFound),
             CheckOutcome::Message(UpdateStatus::NoReleaseFound.label())
         );
+    }
+
+    #[test]
+    fn a_recording_does_not_hold_up_the_update_but_unsaved_work_does() {
+        let idle = InstallButton::new(UpdateMoment::Free, false);
+        assert!(idle.enabled);
+        assert_eq!(idle.hint, strings::UPDATE_AT_RESTART);
+        let recording = InstallButton::new(UpdateMoment::RecordingContinues, false);
+        assert!(recording.enabled);
+        assert_eq!(recording.hint, strings::UPDATE_RECORDING_CONTINUES);
+        let pressed = InstallButton::new(UpdateMoment::RecordingContinues, true);
+        assert!(!pressed.enabled);
+        assert_eq!(
+            pressed.label,
+            "Opdateringen installeres, optagelsen fortsætter"
+        );
+        assert!(!InstallButton::new(UpdateMoment::Wait, false).enabled);
     }
 
     #[test]

@@ -120,7 +120,7 @@ impl RecorderCore for Arc<FakeCore> {
         })
     }
 
-    fn snapshot(&self) -> RecordingSnapshot {
+    fn snapshot(&self, _app: &HostHandle) -> RecordingSnapshot {
         self.snapshot.lock().unwrap().clone()
     }
 
@@ -800,4 +800,104 @@ fn finished_encodes_drop_the_oldest_when_full() {
     assert!(!done.contains_key("møde 0"));
     assert!(done.contains_key("møde 1"));
     assert!(done.contains_key(&format!("møde {FINALIZED_KEPT}")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recording_found_after_a_restart_shows_at_once_and_is_not_new() {
+    let mut s = setup(FakeCore::new());
+    s.core.set(|snap| {
+        snap.is_recording = true;
+        snap.active_seconds = 312.0;
+        snap.microphone = Some("Headset (USB)".into());
+    });
+    s.bridge.emit(ATTACHED_EVENT, json!({})).unwrap();
+    // What the microphone did before the restart follows, and still counts.
+    s.bridge
+        .emit(
+            "mic-recovery-exhausted",
+            json!({"device_name": "Headset (USB)"}),
+        )
+        .unwrap();
+    let state = wait_for(&mut s.states, "the recording", |st| st.notice.is_some()).await;
+    assert_eq!(state.phase, Phase::Recording);
+    assert_eq!(state.seconds, 312);
+    assert!(state.reattached);
+    assert_eq!(
+        state.notice,
+        Some(DeviceNotice::Lost("Headset (USB)".into()))
+    );
+
+    // The next one is announced as usual.
+    s.recorder.stop_recording();
+    wait_for(&mut s.states, "idle", |st| st.phase == Phase::Idle).await;
+    s.recorder.start_recording();
+    let state = wait_for(&mut s.states, "a new recording", |st| {
+        st.phase == Phase::Recording
+    })
+    .await;
+    assert!(!state.reattached);
+}
+
+#[test]
+fn a_dead_recorder_is_not_blamed_on_the_sound_device() {
+    let mut state = RecorderState {
+        phase: Phase::Recording,
+        ..Default::default()
+    };
+    let effects = apply_event(
+        &mut state,
+        "recording-stopped",
+        &json!({"reason": LOST_REASON}),
+    );
+    assert_eq!(state.phase, Phase::Idle);
+    assert_eq!(
+        effects,
+        [Effect::Notice(Notice::error(
+            strings::RECORDING_RECORDER_LOST,
+            None
+        ))]
+    );
+}
+
+#[test]
+fn an_update_waits_only_for_work_in_this_process() {
+    use UpdateMoment::*;
+    for (phase, own_process, expected) in [
+        (Phase::Idle, false, Free),
+        (Phase::Recording, true, RecordingContinues),
+        (Phase::Paused, true, RecordingContinues),
+        // Recording in the app itself: the restart would cut it off.
+        (Phase::Recording, false, Wait),
+        (Phase::Starting, true, Wait),
+        (Phase::Stopping, true, Wait),
+        (Phase::SavingMeeting, false, Wait),
+        (Phase::Finishing, false, Wait),
+    ] {
+        assert_eq!(update_moment(phase, own_process), expected, "{phase:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recording_handed_over_twice_becomes_one_meeting() {
+    let dir = std::env::temp_dir().join(format!(
+        "tingskriver-host-handed-over-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bridge = Arc::new(Bridge::new(dir.clone()));
+    let app: HostHandle = bridge.clone();
+    let save = |app: &HostHandle| {
+        CoreRecorder.save_meeting(app.clone(), "Møde".into(), "/optagelser/Møde".into())
+    };
+    // At startup the recording is there before the database.
+    let early = tokio::spawn(save(&app));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!early.is_finished());
+    let db = DatabaseManager::new_from_app_data_dir(&dir).await.unwrap();
+    bridge.set_database(Some(db));
+    let first = early.await.unwrap().unwrap();
+    // The app was replaced before it could tick the recording off.
+    assert_eq!(save(&app).await.unwrap(), first);
+    let _ = std::fs::remove_dir_all(&dir);
 }

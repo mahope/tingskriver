@@ -37,7 +37,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tingskriver_core::dictation;
-use tingskriver_core::host::HostHandle;
+use tingskriver_core::host::{AppHost, HostHandle};
+use tingskriver_core::recorder_process::launch::Installed;
+use tingskriver_core::recorder_process::{self, control, RecordingControl, RemoteRecorder};
 use tingskriver_core::shortcuts::{Conflict, ShortcutAction, ShortcutSettings, KEY, STORE};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -91,8 +93,8 @@ impl Host {
     /// Start the host. `runtime` is the core runtime (already registered
     /// with `tingskriver_core::runtime::set_handle`).
     pub fn start(app_data_dir: PathBuf, runtime: Handle) -> (Host, UnboundedReceiver<Request>) {
-        runtime.spawn(tingskriver_core::audio::finalize::finalize_pending_at_startup());
-        let bridge = Arc::new(Bridge::new(app_data_dir));
+        let bridge = Arc::new(Bridge::new(app_data_dir.clone()));
+        let installed = use_recorder_process(&bridge, &app_data_dir);
         let elevated = runs_elevated();
         if elevated {
             log::warn!(
@@ -112,6 +114,7 @@ impl Host {
             Arc::new(recorder::CoreRecorder),
             bridge.subscribe(),
         );
+        runtime.spawn(find_recordings(bridge.clone(), installed));
 
         let mut host = Host {
             bridge: bridge.clone(),
@@ -138,7 +141,22 @@ impl Host {
             let controller = Arc::new(tingskriver_core::audio::power::PowerController::new(
                 tingskriver_core::audio::power::CoreSession::new(handle.clone(), runtime.clone()),
             ));
-            Arc::new(move |event| controller.handle(event))
+            let database =
+                tingskriver_core::audio::power::CoreSession::new(handle.clone(), runtime.clone());
+            Arc::new(move |event| {
+                use tingskriver_core::audio::power::{PowerEvent, PowerSession};
+                use tingskriver_core::audio::recording_commands::is_recording_now;
+                // The recorder process ends its own recording and announces
+                // it; the database is this process's part.
+                let ending = matches!(
+                    event,
+                    PowerEvent::Suspend | PowerEvent::EndSession { ending: true }
+                );
+                if ending && !is_recording_now() {
+                    database.save_database(std::time::Duration::from_secs(1));
+                }
+                controller.handle(event)
+            })
         };
 
         #[cfg(windows)]
@@ -215,6 +233,7 @@ impl Host {
         let thread = self.thread.clone();
         self.tasks.push(self.runtime.spawn(watch::watch_status(
             CoreProbe {
+                app: self.handle(),
                 dictation_blocked: self.dictation_blocked,
             },
             shared.clone(),
@@ -269,6 +288,12 @@ impl Host {
         self.recorder.clone()
     }
 
+    /// [`Recorder::stop_before_quit`] for a quit that did not go through the
+    /// menu. Blocks; call it outside the runtime.
+    pub fn stop_recording_before_quit(&self) {
+        self.runtime.block_on(self.recorder.stop_before_quit());
+    }
+
     pub fn bridge(&self) -> &Arc<Bridge> {
         &self.bridge
     }
@@ -306,6 +331,42 @@ impl Drop for Host {
     }
 }
 
+/// Record in a process of its own, where there is one (not on macOS, where
+/// the microphone permission belongs to the app bundle).
+fn use_recorder_process(bridge: &Bridge, data_dir: &std::path::Path) -> Option<Installed> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
+    let default_dir = tingskriver_core::paths::app_data_dir().as_deref() == Some(data_dir);
+    let installed = Installed::find(data_dir, default_dir);
+    if installed.is_none() {
+        log::warn!("No recorder next to the app; recordings run in the app and end with it");
+    }
+    let remote = RemoteRecorder::new(
+        recorder_process::state_dir(data_dir),
+        installed.clone().map(Installed::launcher),
+    );
+    bridge.set_recording_control(Arc::new(RecordingControl::new(remote)));
+    installed
+}
+
+/// At startup: show a recording that still runs, take over those that ended
+/// meanwhile, then encode what is left over.
+async fn find_recordings(bridge: Arc<Bridge>, installed: Option<Installed>) {
+    if let Some(control) = bridge.recording_control() {
+        let app: HostHandle = bridge;
+        control.remote().attach(&app).await;
+    }
+    if let Some(installed) = installed {
+        // Copied now, so the first recording does not wait for it.
+        let prepared = tokio::task::spawn_blocking(move || installed.prepare()).await;
+        if let Ok(Err(e)) = prepared {
+            log::warn!("The recorder could not be prepared: {e}");
+        }
+    }
+    tingskriver_core::audio::finalize::finalize_pending_at_startup().await;
+}
+
 fn handle_trigger(
     trigger: Trigger,
     handle: &HostHandle,
@@ -322,12 +383,8 @@ fn handle_trigger(
             let handle = handle.clone();
             let requests = requests.clone();
             runtime.spawn(async move {
-                use tingskriver_core::audio::recording_commands as rec;
-                if rec::is_recording().await {
-                    let args = rec::RecordingArgs {
-                        save_path: String::new(),
-                    };
-                    if let Err(e) = rec::stop_recording(handle, args).await {
+                if is_recording(&handle) {
+                    if let Err(e) = control::stop(handle).await {
                         log::error!("Could not stop the recording from the tray: {e}");
                     }
                 } else {
@@ -434,20 +491,27 @@ fn process_names() -> Vec<String> {
     Vec::new()
 }
 
+fn is_recording(app: &HostHandle) -> bool {
+    recording_state(app).0
+}
+
+/// Recording, and paused, without taking the levels from the screen.
+fn recording_state(app: &HostHandle) -> (bool, bool) {
+    control::state(app)
+}
+
 /// Status from core: the meeting recording and the dictation service.
 struct CoreProbe {
+    app: HostHandle,
     dictation_blocked: bool,
 }
 
 impl Probe for CoreProbe {
     async fn recording(&self) -> Recording {
-        use tingskriver_core::audio::recording_commands as rec;
-        if !rec::is_recording().await {
-            Recording::Idle
-        } else if rec::is_recording_paused().await {
-            Recording::Paused
-        } else {
-            Recording::Recording
+        match recording_state(&self.app) {
+            (false, _) => Recording::Idle,
+            (true, true) => Recording::Paused,
+            (true, false) => Recording::Recording,
         }
     }
 
@@ -592,6 +656,7 @@ mod tests {
         ])));
         assert!(!old_app_running(Vec::new()));
         let probe = CoreProbe {
+            app: Arc::new(Bridge::new(std::env::temp_dir())),
             dictation_blocked: true,
         };
         assert!(matches!(probe.dictation(), Dictation::Failed(m) if m.contains("Luk den")));

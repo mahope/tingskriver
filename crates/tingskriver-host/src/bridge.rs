@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use serde_json::{Map, Value};
 use tingskriver_core::database::manager::DatabaseManager;
 use tingskriver_core::host::{AppHost, ListenerId};
+use tingskriver_core::recorder_process::RecordingControl;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 /// An event from core: name and JSON payload.
@@ -32,6 +33,7 @@ pub struct Bridge {
     /// Serialises read-modify-write of the settings files.
     settings: Mutex<()>,
     status_changed: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    recording: OnceLock<Arc<RecordingControl>>,
 }
 
 impl Bridge {
@@ -44,6 +46,7 @@ impl Bridge {
             subscribers: Mutex::new(Vec::new()),
             settings: Mutex::new(()),
             status_changed: OnceLock::new(),
+            recording: OnceLock::new(),
         }
     }
 
@@ -66,6 +69,11 @@ impl Bridge {
     /// Called on `refresh_status_ui`. Set once, by the host.
     pub(crate) fn on_status_change(&self, f: Box<dyn Fn() + Send + Sync>) {
         let _ = self.status_changed.set(f);
+    }
+
+    /// Record in a process of its own from now on. Set once, by the host.
+    pub(crate) fn set_recording_control(&self, control: Arc<RecordingControl>) {
+        let _ = self.recording.set(control);
     }
 
     fn store_path(&self, store: &str) -> Result<PathBuf, String> {
@@ -169,6 +177,10 @@ impl AppHost for Bridge {
         if let Some(f) = self.status_changed.get() {
             f();
         }
+    }
+
+    fn recording_control(&self) -> Option<Arc<RecordingControl>> {
+        self.recording.get().cloned()
     }
 }
 

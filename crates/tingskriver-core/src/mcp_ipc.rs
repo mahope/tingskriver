@@ -230,18 +230,11 @@ async fn perform(host: HostHandle, delivery: &Delivery, action: Action) -> Resul
     let database = host.database().ok_or("Mødedatabasen er ikke åben")?;
     match action {
         Action::StartRecording { title } => {
-            crate::audio::recording_commands::start_recording_with_meeting_name(host, title)
-                .await?;
+            crate::recorder_process::control::start(host, title).await?;
             Ok(json!({"started":true}))
         }
         Action::StopRecording => {
-            crate::audio::recording_commands::stop_recording(
-                host,
-                crate::audio::recording_commands::RecordingArgs {
-                    save_path: String::new(),
-                },
-            )
-            .await?;
+            crate::recorder_process::control::stop(host).await?;
             Ok(json!({"stopped":true}))
         }
         Action::AddNote { id, text } => {

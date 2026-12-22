@@ -46,6 +46,7 @@ const GUARDED: &[&str] = &[
     "src/notes",
     "src/database",
     "src/audio",
+    "src/recorder_process",
     "src/whisper_engine/commands.rs",
     "src/parakeet_engine/commands.rs",
 ];

@@ -50,6 +50,8 @@ pub struct HomeState {
     pub lines: Vec<Line>,
     /// Starting failed (the alert under the pill).
     pub start_error: Option<StartError>,
+    /// The recording ran before this app started (an update, a crash).
+    pub reattached: bool,
 }
 
 impl HomeState {
@@ -106,6 +108,7 @@ impl HomeState {
             recording,
             saving,
             lines: Vec::new(),
+            reattached: state.reattached,
             start_error: state.start_error.map(|error| match error {
                 host::StartError::Microphone => StartError::Microphone,
                 host::StartError::System => StartError::System,
@@ -269,7 +272,9 @@ impl Shell {
                 let updated = shell.update(cx, |shell, cx| {
                     let was_recording = shell.home.is_recording();
                     let is_recording = home.is_recording();
-                    if was_recording != is_recording {
+                    // A recording found again was announced when it began.
+                    let found_again = is_recording && home.reattached;
+                    if was_recording != is_recording && !found_again {
                         // The start reminder and the start/stop notifications.
                         let model = shell.model.read(cx);
                         crate::pages::settings_tabs::recording::recording_changed(

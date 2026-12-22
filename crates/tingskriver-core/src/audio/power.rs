@@ -254,6 +254,14 @@ impl<S: PowerSession> PowerController<S> {
         PowerController { session, pending }
     }
 
+    /// A cut recording has not been announced yet (the machine sleeps).
+    pub fn is_waiting_for_resume(&self) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
     /// Handle one event; returns when it is safe for Windows to go on. One
     /// log line per event, with the time.
     pub fn handle(&self, event: PowerEvent) {

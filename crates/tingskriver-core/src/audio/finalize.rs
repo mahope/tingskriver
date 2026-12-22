@@ -790,6 +790,69 @@ pub fn finalize_raw_tracks(meeting_folder: &Path, ffmpeg: Option<&Path>) -> Fina
     finalize_tracks(meeting_folder, ffmpeg, false)
 }
 
+/// [`finalize_raw_tracks`] for a recording that has just been handed to this
+/// app. After a restart the startup pass may be encoding the same folder, or
+/// have finished it: wait for it and report its result.
+pub fn finalize_after_stop(meeting_folder: &Path, ffmpeg: Option<&Path>) -> FinalizeOutcome {
+    loop {
+        while in_progress(meeting_folder) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        if let Some(outcome) = finished_outcome(meeting_folder) {
+            return outcome;
+        }
+        let outcome = finalize_raw_tracks(meeting_folder, ffmpeg);
+        // The startup pass claimed the folder between the check and the call.
+        if outcome.status == AudioSaveStatus::Failed && in_progress(meeting_folder) {
+            continue;
+        }
+        return outcome;
+    }
+}
+
+#[allow(clippy::disallowed_methods)] // Synchronous disk worker.
+fn in_progress(folder: &Path) -> bool {
+    let Ok(folder) = folder.canonicalize() else {
+        return false;
+    };
+    IN_PROGRESS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|set| set.contains(&folder))
+}
+
+/// The final audio exists: the raw tracks are deleted after an `ok`, and
+/// marked after a partial result.
+#[allow(clippy::disallowed_methods)] // Synchronous disk worker.
+fn finished_outcome(folder: &Path) -> Option<FinalizeOutcome> {
+    let mixed = folder.join(MIXED_FILE);
+    if !mixed.is_file() {
+        return None;
+    }
+    let raw = folder.join(RAW_DIR);
+    if has_raw_tracks(&raw) {
+        let text = std::fs::read_to_string(raw.join(VERIFIED_MARKER)).ok()?;
+        return serde_json::from_str::<FinalizeOutcome>(&text)
+            .ok()
+            .filter(|outcome| outcome.status != AudioSaveStatus::Failed);
+    }
+    Some(FinalizeOutcome {
+        status: AudioSaveStatus::Ok,
+        message: "Lyden er gemt.".to_string(),
+        audio_file: Some(mixed.clone()),
+        track_files: [TrackKind::Microphone, TrackKind::System]
+            .map(|kind| folder.join(track_file_name(kind)))
+            .into_iter()
+            .filter(|file| file.is_file())
+            .collect(),
+        duration_seconds: decoded_duration_seconds(&mixed).unwrap_or(0.0),
+        segment_count: 0,
+        raw_kept: false,
+        problems: Vec::new(),
+    })
+}
+
 /// Recovery keeps its inputs until the meeting has been saved to the database.
 pub fn recover_raw_tracks(meeting_folder: &Path, ffmpeg: Option<&Path>) -> FinalizeOutcome {
     finalize_tracks(meeting_folder, ffmpeg, true)

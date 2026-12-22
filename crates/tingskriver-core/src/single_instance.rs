@@ -601,7 +601,7 @@ pub fn settle(
 
 #[cfg(windows)]
 #[path = "single_instance_windows.rs"]
-mod windows_identity;
+pub(crate) mod windows_identity;
 
 #[cfg(test)]
 mod transport_tests {

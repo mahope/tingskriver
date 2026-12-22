@@ -47,6 +47,16 @@ pub fn event_from_message(msg: u32, wparam: usize) -> Option<PowerEvent> {
     }
 }
 
+/// Deliver this process's power and session messages to `sink` from now on,
+/// on a thread of their own. For the recorder; the app's host window does it
+/// for the app. Other systems than Windows send none.
+pub fn watch(sink: PowerSink) {
+    #[cfg(windows)]
+    crate::win::watch_power(sink);
+    #[cfg(not(windows))]
+    drop(sink);
+}
+
 /// Something that delivers [`PowerEvent`]s to a sink.
 pub trait PowerSource {
     fn subscribe(&self, sink: PowerSink);

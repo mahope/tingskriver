@@ -2,6 +2,7 @@
 //! state and the page building blocks. The pages live in `crate::pages`.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -419,6 +420,27 @@ fn with_shell(cx: &mut App, f: impl FnOnce(&mut Shell, &mut Window, &mut Context
 /// window.
 pub fn show_about(cx: &mut App) {
     with_shell(cx, |shell, window, cx| shell.open_about(window, cx));
+}
+
+/// The recorder, when the host runs (not in screenshot fixtures).
+pub(crate) fn recorder(cx: &App) -> Option<Arc<tingskriver_host::Recorder>> {
+    model(cx).read(cx).recorder.clone()
+}
+
+/// "Afslut": a recording is stopped and saved first, since it would go on
+/// without the app.
+pub(crate) fn quit(cx: &mut App) {
+    let Some(recorder) = recorder(cx) else {
+        cx.quit();
+        return;
+    };
+    let runtime = model(cx).read(cx).runtime.clone();
+    let stopped = runtime.spawn(async move { recorder.stop_before_quit().await });
+    cx.spawn(async move |cx| {
+        let _ = stopped.await;
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
 }
 
 /// "Opdatering klar" for an update the background updater downloaded.

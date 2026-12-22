@@ -6,7 +6,9 @@
 //! and exits. [`apply_pending_update`] runs once this process is the only
 //! instance and applies an update that was downloaded earlier, so an update
 //! takes effect at the next start without ever replacing the files of an
-//! instance that is still running (and perhaps recording).
+//! instance that is still running. [`install_now`] does the same at once, for
+//! "Installér og genstart". A meeting recording runs in a process of its own,
+//! outside the installed folder, and goes on meanwhile (issue #292).
 //!
 //! [`start_background_checks`] looks for a newer release on GitHub shortly
 //! after start and then every few hours, and downloads it in the background
@@ -226,6 +228,30 @@ pub fn apply_pending_update(primary: bool) {
     platform::apply_pending(&args);
 }
 
+/// The updater waits for this process to exit, to install and restart it.
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+/// This process is being replaced by an update, not quit by the user.
+pub fn is_installing() -> bool {
+    INSTALLING.load(Ordering::SeqCst)
+}
+
+/// "Installér og genstart": let Velopack's updater install the downloaded
+/// update once this process has exited, and open the app again with its
+/// window. Quit after `Ok`. Reads the package folder and starts a process, so
+/// call it off the UI thread.
+pub fn install_now() -> Result<(), String> {
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("already installing".to_string());
+    }
+    let result = platform::install_after_exit();
+    if let Err(e) = &result {
+        log::warn!("update: could not install now: {e}");
+        INSTALLING.store(false, Ordering::SeqCst);
+    }
+    result
+}
+
 /// One check (and download) at a time: the background thread and "Søg
 /// efter opdateringer" in About must not download the same package twice.
 static CHECK_LOCK: Mutex<()> = Mutex::new(());
@@ -361,6 +387,17 @@ mod platform {
         }
     }
 
+    pub fn install_after_exit() -> Result<(), String> {
+        let manager = UpdateManager::new(NoneSource {}, None, None).map_err(|e| e.to_string())?;
+        let pending = manager
+            .get_update_pending_restart()
+            .ok_or("no downloaded update")?;
+        log::info!("update: installing {} on request", pending.Version);
+        manager
+            .wait_exit_then_apply_updates(&pending, false, true, Vec::<String>::new())
+            .map_err(|e| e.to_string())
+    }
+
     fn manager(feed: &Feed) -> Result<UpdateManager, velopack::Error> {
         match feed {
             Feed::GitHub { prerelease } => {
@@ -419,6 +456,10 @@ mod platform {
     pub fn run_velopack_app(_exe: std::path::PathBuf) {}
 
     pub fn apply_pending(_args: &[String]) {}
+
+    pub fn install_after_exit() -> Result<(), String> {
+        Err("updates are installed on Windows only".to_string())
+    }
 
     pub fn check_and_download(_feed: &Feed) -> UpdateStatus {
         UpdateStatus::Inactive

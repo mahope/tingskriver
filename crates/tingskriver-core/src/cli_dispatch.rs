@@ -2,7 +2,6 @@
 use crate::{cli::Command, host::HostHandle};
 
 pub async fn execute(host: HostHandle, command: Command) -> Result<(), String> {
-    use crate::audio::recording_commands as recording;
     static COMMANDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = COMMANDS.lock().await;
     let service = if matches!(
@@ -31,13 +30,6 @@ pub async fn execute(host: HostHandle, command: Command) -> Result<(), String> {
             .ok_or("Diktering er ikke klar")?
             .select_external_mode(&name),
         Command::StartMeeting => Err(crate::cli::RECORDING_UNAVAILABLE.into()),
-        Command::StopMeeting => recording::stop_recording(
-            host,
-            recording::RecordingArgs {
-                save_path: String::new(),
-            },
-        )
-        .await
-        .map(|_| ()),
+        Command::StopMeeting => crate::recorder_process::control::stop(host).await,
     }
 }
