@@ -159,7 +159,7 @@ fn patterns() -> &'static Patterns {
             ipv6_short: re(r"(?:\b(?:[0-9A-Fa-f]{1,4}:){1,7}|:)(?::[0-9A-Fa-f]{1,4}){1,7}\b"),
             // Not after just any `/`: `https://host/home/x` is a web address.
             other_user: re(
-                r#"(?i)(\b[a-z]:[\\/]+users[\\/]+|(?:^|[\s"'=(\[:]|\bfile://[^\\/\s"']*)/(?:home|Users)/)[^\\/\s"':;,)\]]+"#,
+                r#"(?i)(\b[a-z]:[\\/]+users[\\/]+|(?:^|[\s"'`=({\[:,]|://|\bfile://[^\\/\s"']*)/(?:home|Users)/)[^\\/\s"'`:;,)}\]]+"#,
             ),
         }
     });
@@ -707,6 +707,10 @@ mod tests {
         for (input, expected) in [
             ("open file:///home/bob/x", "open file:///home/[USER]/x"),
             ("open file:///Users/bob/x", "open file:///Users/[USER]/x"),
+            ("sqlite:///home/bob/x.db", "sqlite:///home/[USER]/x.db"),
+            ("open `/home/bob`", "open `/home/[USER]`"),
+            ("dirs {/home/bob}", "dirs {/home/[USER]}"),
+            ("/mnt,/home/bob/x", "/mnt,/home/[USER]/x"),
             (
                 "open file://localhost/home/bob/x",
                 "open file://localhost/home/[USER]/x",
@@ -743,6 +747,7 @@ mod tests {
             "fe80::1",
             "fe80::abcd",
             "fdab::cafe",
+            "fd12:3456::abcd",
             "ff02::fb",
             "2001::add",
             "64:ff9b::add",
