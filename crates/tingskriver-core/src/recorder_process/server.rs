@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -30,6 +30,9 @@ const TICK: Duration = Duration::from_millis(100);
 /// Messages waiting for one app. A window that hangs is disconnected when
 /// this is full; it reconnects, and the recording never waits for it.
 const QUEUE: usize = 1024;
+/// A stop without an app that failed is tried again after this long (sooner
+/// when `orphan_after` is shorter).
+const STOP_AGAIN: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -359,7 +362,7 @@ impl Server {
         };
         let begun = Instant::now();
         let mut ended_at = None;
-        let mut orphaned = false;
+        let mut stop_tried: Option<Instant> = None;
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -383,8 +386,11 @@ impl Server {
                 continue;
             }
             let alone = shared.host.hub().alone_since;
-            if !orphaned && alone.is_some_and(|t| t.elapsed() >= shared.options.orphan_after) {
-                orphaned = true;
+            let orphan_after = shared.options.orphan_after;
+            let try_stop = shared.busy.load(Ordering::SeqCst) == 0
+                && stop_tried.is_none_or(|t| t.elapsed() >= STOP_AGAIN.min(orphan_after));
+            if try_stop && alone.is_some_and(|t| t.elapsed() >= orphan_after) {
+                stop_tried = Some(Instant::now());
                 log::warn!("Recorder: no app for a long time; stopping and saving");
                 spawn_stop(&shared);
             }
@@ -451,7 +457,9 @@ async fn connection(shared: Arc<Shared>, stream: Stream, writers: Arc<Mutex<Vec<
     }
     log::info!("Recorder: app {version} connected (protocol {protocol})");
     let (client, mut messages) = shared.host.join(&shared.options.version);
+    let (sending_ends, mut sending_ended) = oneshot::channel::<()>();
     let sending = tokio::spawn(async move {
+        let _ends = sending_ends;
         while let Some(message) = messages.recv().await {
             if protocol::write_frame(&mut writer, &message).await.is_err() {
                 break;
@@ -463,7 +471,14 @@ async fn connection(shared: Arc<Shared>, stream: Stream, writers: Arc<Mutex<Vec<
         writers.retain(|w| !w.is_finished());
         writers.push(sending);
     }
-    while let Ok(message) = protocol::read_frame::<_, ClientMessage>(&mut reader).await {
+    loop {
+        let message = tokio::select! {
+            message = protocol::read_frame::<_, ClientMessage>(&mut reader) => message,
+            // The app fell behind and was dropped. Close the connection, so
+            // it notices and connects again.
+            _ = &mut sending_ended => break,
+        };
+        let Ok(message) = message else { break };
         if let ClientMessage::Request { id, command } = message {
             // On its own task: levels and events go on while a stop drains.
             let shared = shared.clone();

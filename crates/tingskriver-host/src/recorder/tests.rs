@@ -706,6 +706,35 @@ async fn new_recording_starts_while_the_last_one_is_transcribed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_waits_for_the_last_meeting_behind_a_new_recording() {
+    let mut s = setup(FakeCore {
+        hold_finalize: true,
+        ..FakeCore::new()
+    });
+    record_until_finishing(&mut s).await;
+    s.recorder.start_recording();
+    wait_for(&mut s.states, "recording", |st| {
+        st.phase == Phase::Recording
+    })
+    .await;
+    // The new recording would survive the restart, the transcription not.
+    assert_eq!(s.recorder.update_moment_with(true), UpdateMoment::Wait);
+
+    s.bridge
+        .emit("recording-audio-finalized", finalized("ok"))
+        .unwrap();
+    let recorder = s.recorder.clone();
+    wait_for(&mut s.states, "the last meeting", |_| {
+        recorder.update_moment_with(true) == UpdateMoment::RecordingContinues
+    })
+    .await;
+    assert!(s
+        .core
+        .calls()
+        .contains(&format!("transcribe meeting-1 from {FOLDER}")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_start_while_saving_says_why_it_waits() {
     let mut s = setup(FakeCore::new());
     for phase in [Phase::Stopping, Phase::SavingMeeting] {
@@ -873,7 +902,12 @@ fn an_update_waits_only_for_work_in_this_process() {
         (Phase::SavingMeeting, false, Wait),
         (Phase::Finishing, false, Wait),
     ] {
-        assert_eq!(update_moment(phase, own_process), expected, "{phase:?}");
+        assert_eq!(
+            update_moment(phase, own_process, false),
+            expected,
+            "{phase:?}"
+        );
+        assert_eq!(update_moment(phase, own_process, true), Wait, "{phase:?}");
     }
 }
 

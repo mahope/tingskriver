@@ -1,4 +1,5 @@
 use crate::api::TranscriptSegment;
+use crate::host::HostHandle;
 use anyhow::Result;
 use log::info;
 use once_cell::sync::Lazy;
@@ -50,10 +51,10 @@ pub(crate) async fn acquire_engine_lifecycle_lock() -> OwnedMutexGuard<()> {
 /// Unload the transcription engine after a batch job (import or retranscription).
 /// Skips unloading if a live recording is currently in progress, since recording
 /// uses the same global engine instances.
-pub(crate) async fn unload_engine_after_batch(use_parakeet: bool) {
+pub(crate) async fn unload_engine_after_batch(app: &HostHandle, use_parakeet: bool) {
     let _engine_lifecycle_guard = acquire_engine_lifecycle_lock().await;
 
-    if crate::audio::recording_commands::is_recording().await {
+    if crate::recorder_process::control::state(app).0 {
         log::info!("Skipping model unload after batch: recording in progress");
         return;
     }
@@ -81,7 +82,9 @@ pub(crate) async fn unload_engine_after_batch(use_parakeet: bool) {
 
 /// Create transcript segments from transcription results.
 /// Each tuple is (text, start_ms, end_ms) on the original audio clock.
-pub(crate) fn create_transcript_segments(transcripts: &[(String, f64, f64)]) -> Vec<TranscriptSegment> {
+pub(crate) fn create_transcript_segments(
+    transcripts: &[(String, f64, f64)],
+) -> Vec<TranscriptSegment> {
     transcripts
         .iter()
         .map(|(text, start_ms, end_ms)| {
@@ -170,8 +173,11 @@ pub(crate) fn split_segment_at_silence(
             let search_start = limit.saturating_sub(3 * RATE).max(pos + RATE + WINDOW);
             let mut best_energy = 0.02f64.powi(2);
             for start in (search_start..limit.saturating_sub(WINDOW)).step_by(RATE / 100) {
-                let energy = segment.samples[start..start + WINDOW].iter()
-                    .map(|s| f64::from(*s).powi(2)).sum::<f64>() / WINDOW as f64;
+                let energy = segment.samples[start..start + WINDOW]
+                    .iter()
+                    .map(|s| f64::from(*s).powi(2))
+                    .sum::<f64>()
+                    / WINDOW as f64;
                 if energy < best_energy {
                     best_energy = energy;
                     end = start + WINDOW / 2;

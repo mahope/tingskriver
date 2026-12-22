@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -200,8 +200,11 @@ pub trait RecorderCore: Send + Sync + 'static {
     fn transcribe(&self, app: HostHandle, meeting_id: String, folder: String) -> CoreFuture<()>;
 }
 
-fn update_moment(phase: Phase, in_own_process: bool) -> UpdateMoment {
+/// `working`: a stopped recording is being saved or transcribed, perhaps
+/// behind a newer recording that has the screen.
+fn update_moment(phase: Phase, in_own_process: bool, working: bool) -> UpdateMoment {
     match phase {
+        _ if working => UpdateMoment::Wait,
         Phase::Idle => UpdateMoment::Free,
         Phase::Recording | Phase::Paused if in_own_process => UpdateMoment::RecordingContinues,
         _ => UpdateMoment::Wait,
@@ -478,6 +481,24 @@ impl Finalized {
     }
 }
 
+/// Counts as work in this process until dropped ([`Recorder::update_moment`]).
+struct Work(Arc<Recorder>);
+
+impl Work {
+    fn begin(recorder: &Arc<Recorder>) -> Work {
+        recorder.working.fetch_add(1, Ordering::SeqCst);
+        Work(recorder.clone())
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.0.working.fetch_sub(1, Ordering::SeqCst);
+        // Wake the UI: the update button may be free now.
+        self.0.state.send_modify(|_| {});
+    }
+}
+
 pub struct Recorder {
     app: HostHandle,
     core: Arc<dyn RecorderCore>,
@@ -489,6 +510,8 @@ pub struct Recorder {
     /// The newest stop being saved and transcribed; an older one that ends
     /// later leaves the state alone.
     finishing: AtomicU64,
+    /// Recordings being saved or transcribed now, also in the background.
+    working: AtomicUsize,
     /// A pause or resume call has not answered yet.
     pausing: AtomicBool,
 }
@@ -514,6 +537,7 @@ impl Recorder {
             notice_receiver: Mutex::new(Some(notice_receiver)),
             finalized: Finalized::default(),
             finishing: AtomicU64::new(0),
+            working: AtomicUsize::new(0),
             pausing: AtomicBool::new(false),
         });
         let task = runtime.spawn(recorder.clone().follow(events));
@@ -541,7 +565,13 @@ impl Recorder {
             .app
             .recording_control()
             .is_some_and(|control| control.remote().is_recording());
-        update_moment(self.state.borrow().phase, in_own_process)
+        self.update_moment_with(in_own_process)
+    }
+
+    fn update_moment_with(&self, in_own_process: bool) -> UpdateMoment {
+        let phase = self.state.borrow().phase;
+        let working = self.working.load(Ordering::SeqCst) > 0;
+        update_moment(phase, in_own_process, working)
     }
 
     /// The messages for the user. There is one reader: the first caller.
@@ -719,7 +749,9 @@ impl Recorder {
     /// recording); a failure is reported as a notice.
     pub fn transcribe_in_background(self: &Arc<Self>, meeting_id: String, folder: String) {
         let this = self.clone();
+        let work = Work::begin(self);
         self.runtime.spawn(async move {
+            let _work = work;
             if let Err(error) = this
                 .core
                 .transcribe(this.app.clone(), meeting_id, folder)
@@ -797,8 +829,12 @@ impl Recorder {
                 Effect::Finalized { folder, audio } => self.finalized.insert(folder, audio),
                 Effect::Finish { folder, title } => {
                     let finish = self.finishing.fetch_add(1, Ordering::SeqCst) + 1;
-                    self.runtime
-                        .spawn(self.clone().finish(folder, title, finish));
+                    let work = Work::begin(self);
+                    let finishing = self.clone().finish(folder, title, finish);
+                    self.runtime.spawn(async move {
+                        let _work = work;
+                        finishing.await;
+                    });
                 }
             }
         }

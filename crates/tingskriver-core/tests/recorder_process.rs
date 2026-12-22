@@ -22,9 +22,11 @@ use tingskriver_core::database::manager::DatabaseManager;
 use tingskriver_core::host::{AppHost, HostExt, HostHandle, ListenerId};
 use tingskriver_core::recorder_process::client::{ATTACHED_EVENT, LOST_REASON};
 use tingskriver_core::recorder_process::control::{self, CoreFuture};
+use tingskriver_core::recorder_process::endpoint::{self, Stream};
 use tingskriver_core::recorder_process::launch::{spawn_detached, Launcher};
 use tingskriver_core::recorder_process::server::{Engine, Options, Server};
 use tingskriver_core::recorder_process::{state_dir, Active, RecordingControl, RemoteRecorder};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const ROLE: &str = "TINGSKRIVER_TEST_RECORDER_ROLE";
 const DATA: &str = "TINGSKRIVER_TEST_RECORDER_DATA";
@@ -202,33 +204,43 @@ impl Synthetic {
     }
 }
 
-struct SyntheticEngine(Arc<Synthetic>);
+struct SyntheticEngine {
+    recording: Arc<Synthetic>,
+    /// The first stop fails.
+    stop_fails: AtomicBool,
+}
 
 impl SyntheticEngine {
     fn new() -> Arc<SyntheticEngine> {
-        Arc::new(SyntheticEngine(Arc::default()))
+        Arc::new(SyntheticEngine {
+            recording: Arc::default(),
+            stop_fails: AtomicBool::new(false),
+        })
     }
 }
 
 impl Engine for SyntheticEngine {
     fn start(&self, host: HostHandle, title: Option<String>) -> CoreFuture<()> {
-        let this = self.0.clone();
+        let this = self.recording.clone();
         Box::pin(async move { this.begin(&host, title) })
     }
     fn pause(&self, host: HostHandle) -> CoreFuture<()> {
-        if let Some(running) = &*self.0.running.lock().unwrap() {
+        if let Some(running) = &*self.recording.running.lock().unwrap() {
             running.state.pause_recording().unwrap();
         }
         Box::pin(async move { host.emit("recording-paused", json!({})) })
     }
     fn resume(&self, host: HostHandle) -> CoreFuture<()> {
-        if let Some(running) = &*self.0.running.lock().unwrap() {
+        if let Some(running) = &*self.recording.running.lock().unwrap() {
             running.state.resume_recording().unwrap();
         }
         Box::pin(async move { host.emit("recording-resumed", json!({})) })
     }
     fn stop(&self, host: HostHandle) -> CoreFuture<()> {
-        let this = self.0.clone();
+        if self.stop_fails.swap(false, Ordering::SeqCst) {
+            return Box::pin(async { Err("the device does not answer".into()) });
+        }
+        let this = self.recording.clone();
         Box::pin(async move {
             tokio::task::spawn_blocking(move || this.end(&host))
                 .await
@@ -236,7 +248,7 @@ impl Engine for SyntheticEngine {
         })
     }
     fn snapshot(&self) -> RecordingSnapshot {
-        let running = self.0.running.lock().unwrap();
+        let running = self.recording.running.lock().unwrap();
         let Some(running) = &*running else {
             return RecordingSnapshot::default();
         };
@@ -278,7 +290,11 @@ fn child_process() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         if role == "recorder" {
-            let options = Options::new(state_dir(&data), std::env::var(INSTANCE).unwrap());
+            let options = Options {
+                // A test that fails must not leave a recorder running.
+                orphan_after: Duration::from_secs(10),
+                ..Options::new(state_dir(&data), std::env::var(INSTANCE).unwrap())
+            };
             let host = App::new(&data, false);
             let server = Server::bind(options, host, SyntheticEngine::new()).await;
             server.unwrap().run(|| false).await;
@@ -408,6 +424,114 @@ async fn pause_and_resume_reach_the_recorder_and_the_next_recording_gets_a_new_o
     assert_eq!(error, "Microphone access required");
 }
 
+/// An app at the level of frames, which reads only when told to.
+struct RawApp(Stream);
+
+impl RawApp {
+    async fn connect(state: &Path) -> RawApp {
+        let active = Active::load(state).unwrap();
+        let mut app = RawApp(endpoint::connect(&active.endpoint).await.unwrap());
+        app.send(json!({"type": "hello", "protocol": 1, "version": "0.5.5"}))
+            .await
+            .unwrap();
+        app
+    }
+
+    async fn send(&mut self, message: Value) -> std::io::Result<()> {
+        let bytes = message.to_string().into_bytes();
+        self.0.write_u32(bytes.len() as u32).await?;
+        self.0.write_all(&bytes).await?;
+        self.0.flush().await
+    }
+
+    async fn request(&mut self, id: u64, command: Value) -> std::io::Result<()> {
+        self.send(json!({"type": "request", "id": id, "command": command}))
+            .await
+    }
+
+    async fn read(&mut self) -> std::io::Result<Value> {
+        let len = self.0.read_u32().await?;
+        let mut bytes = vec![0; len as usize];
+        self.0.read_exact(&mut bytes).await?;
+        Ok(serde_json::from_slice(&bytes).unwrap())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_app_that_falls_behind_is_disconnected_and_can_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_dir(dir.path());
+    let server = Server::bind(
+        Options::new(state.clone(), "bagud".into()),
+        App::new(dir.path(), false),
+        SyntheticEngine::new(),
+    )
+    .await
+    .unwrap();
+    let server = tokio::spawn(server.run(|| false));
+
+    let mut slow = RawApp::connect(&state).await;
+    slow.request(1, json!({"name": "start", "title": "Møde"}))
+        .await
+        .unwrap();
+    // Every request is answered, but this app does not read: the channel
+    // and the queue fill up.
+    for id in 2..4000 {
+        if slow.request(id, json!({"name": "unknown"})).await.is_err() {
+            break;
+        }
+    }
+    // It wakes up, reads what was sent, and finds the connection closed.
+    let mut read = 0;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while slow.read().await.is_ok() {
+            read += 1;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("still connected after {read} messages"));
+
+    // The recording went on, and the app finds it again.
+    let app = App::new(dir.path(), true);
+    app.remote().attach(&app.handle()).await;
+    assert!(control::snapshot(&app.handle()).is_recording);
+    control::stop(app.handle()).await.unwrap();
+    app.wait_for("recording-stopped").await;
+    drop((app, slow));
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("the recorder exits")
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_that_fails_without_an_app_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_dir(dir.path());
+    let options = Options {
+        orphan_after: Duration::from_millis(500),
+        ..Options::new(state.clone(), "igen".into())
+    };
+    let engine = SyntheticEngine::new();
+    engine.stop_fails.store(true, Ordering::SeqCst);
+    let server = Server::bind(options, App::new(dir.path(), false), engine.clone())
+        .await
+        .unwrap();
+    let server = tokio::spawn(server.run(|| false));
+    let mut app = RawApp::connect(&state).await;
+    app.request(1, json!({"name": "start", "title": "Møde"}))
+        .await
+        .unwrap();
+    while app.read().await.unwrap()["type"] != "response" {}
+    drop(app);
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("the recorder exits")
+        .unwrap();
+    assert!(!engine.stop_fails.load(Ordering::SeqCst));
+    assert!(Active::load(&state).is_none());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_recording_that_ended_without_an_app_is_handed_over_until_it_is_saved() {
     let dir = tempfile::tempdir().unwrap();
@@ -422,25 +546,14 @@ async fn a_recording_that_ended_without_an_app_is_handed_over_until_it_is_saved(
     let server = tokio::spawn(server.run(|| false));
     {
         // An app starts the recording and goes away with its runtime.
-        let data = dir.path().to_path_buf();
+        let state = state.clone();
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             runtime.block_on(async {
-                let active = Active::load(&state_dir(&data)).unwrap();
-                let mut stream =
-                    tingskriver_core::recorder_process::endpoint::connect(&active.endpoint)
-                        .await
-                        .unwrap();
-                use tokio::io::AsyncWriteExt;
-                for message in [
-                    json!({"type": "hello", "protocol": 1, "version": "0.5.5"}),
-                    json!({"type": "request", "id": 1, "command": {"name": "start", "title": "Møde"}}),
-                ] {
-                    let bytes = message.to_string().into_bytes();
-                    stream.write_u32(bytes.len() as u32).await.unwrap();
-                    stream.write_all(&bytes).await.unwrap();
-                }
-                stream.flush().await.unwrap();
+                let mut app = RawApp::connect(&state).await;
+                app.request(1, json!({"name": "start", "title": "Møde"}))
+                    .await
+                    .unwrap();
                 tokio::time::sleep(Duration::from_millis(500)).await;
             });
         })
