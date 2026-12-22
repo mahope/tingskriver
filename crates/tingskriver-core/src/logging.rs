@@ -280,7 +280,8 @@ impl Redactor {
                 // or a colon, or runs into another `::`, is left alone.
                 let path_like = m.as_str().starts_with("::")
                     && before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == ':');
-                if path_like || text[m.end()..].starts_with("::") {
+                if path_like || is_hex_module_path(m.as_str()) || text[m.end()..].starts_with("::")
+                {
                     return m.as_str().to_string();
                 }
                 "[IP]".to_string()
@@ -288,6 +289,19 @@ impl Redactor {
             .into_owned();
         s
     }
+}
+
+/// Whether an abbreviated IPv6 match is a Rust path of hex-only names, such
+/// as `de::add`. A Rust name never starts with a digit, and every assigned
+/// IPv6 range that starts with a letter lies in `fc00`-`ffff`, so real
+/// addresses such as `fe80::abcd` are still masked.
+fn is_hex_module_path(text: &str) -> bool {
+    let Some((first, rest)) = text.split_once("::") else {
+        return false;
+    };
+    let is_name = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic());
+    let assigned = u16::from_str_radix(first, 16).is_ok_and(|n| n >= 0xfc00);
+    is_name(first) && !first.contains(':') && !assigned && is_name(rest)
 }
 
 /// Masks personal data in a log message for the current user.
@@ -711,6 +725,31 @@ mod tests {
             "GET https://home/dashboard",
         ] {
             assert_eq!(r.redact(line), line);
+        }
+    }
+
+    #[test]
+    fn hex_only_module_paths_are_not_addresses() {
+        let r = redactor();
+        for line in [
+            "calling de::add and db::fe",
+            "at de::add:12:5",
+            "crate::db::fe and de::add::fe",
+            "f32::add",
+        ] {
+            assert_eq!(r.redact(line), line);
+        }
+        for address in [
+            "fe80::1",
+            "fe80::abcd",
+            "fdab::cafe",
+            "ff02::fb",
+            "2001::add",
+            "64:ff9b::add",
+            "a::1",
+            "::add",
+        ] {
+            assert_eq!(r.redact(&format!("peer {address} up")), "peer [IP] up");
         }
     }
 
