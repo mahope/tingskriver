@@ -1105,8 +1105,8 @@ async fn run_two_tracks(
         serde_json::json!({"text": text, "segments": segments}).to_string()
     };
     let server = FakeServer::start(vec![
-        Reply::ok(&body(mic_reply)),
-        Reply::ok(&body(system_reply)),
+        Reply::ok(body(mic_reply)),
+        Reply::ok(body(system_reply)),
     ])
     .await;
     let mic = dir.join("mic.wav");
