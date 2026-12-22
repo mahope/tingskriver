@@ -157,8 +157,9 @@ fn patterns() -> &'static Patterns {
             ipv4: re(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"),
             ipv6_full: re(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"),
             ipv6_short: re(r"(?:\b(?:[0-9A-Fa-f]{1,4}:){1,7}|:)(?::[0-9A-Fa-f]{1,4}){1,7}\b"),
+            // Not after just any `/`: `https://host/home/x` is a web address.
             other_user: re(
-                r#"(?i)(\b[a-z]:[\\/]+users[\\/]+|(?:^|[\s"'=(\[])/home/|(?:^|[\s"'=(\[])/Users/)[^\\/\s"':;,)\]]+"#,
+                r#"(?i)(\b[a-z]:[\\/]+users[\\/]+|(?:^|[\s"'=(\[:]|\bfile://[^\\/\s"']*)/(?:home|Users)/)[^\\/\s"':;,)\]]+"#,
             ),
         }
     });
@@ -681,6 +682,33 @@ mod tests {
             "Windows 10.0.26100.1 build 300.400.500.600",
             "calling Type::add and x::bad and Foo::bad, a::b::c",
             "GET https://example.invalid/home/dashboard",
+        ] {
+            assert_eq!(r.redact(line), line);
+        }
+    }
+
+    #[test]
+    fn other_users_are_masked_after_a_colon_and_in_file_urls() {
+        let r = redactor();
+        for (input, expected) in [
+            ("open file:///home/bob/x", "open file:///home/[USER]/x"),
+            ("open file:///Users/bob/x", "open file:///Users/[USER]/x"),
+            (
+                "open file://localhost/home/bob/x",
+                "open file://localhost/home/[USER]/x",
+            ),
+            ("path:/home/bob", "path:/home/[USER]"),
+            ("path:/Users/bob/x", "path:/Users/[USER]/x"),
+            (
+                "/home/bob/bin:/home/eve/bin",
+                "/home/[USER]/bin:/home/[USER]/bin",
+            ),
+        ] {
+            assert_eq!(r.redact(input), expected);
+        }
+        for line in [
+            "GET https://example.invalid:8080/home/dashboard",
+            "GET https://home/dashboard",
         ] {
             assert_eq!(r.redact(line), line);
         }
