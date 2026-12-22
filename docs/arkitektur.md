@@ -396,6 +396,7 @@ the program is in `crates/tingskriver-host/src/bin`.
 - **Events and state.** The recorder sends core's events and, ten times a
   second, a snapshot; the app emits them on its own `AppHost`. The button, the
   tray, MCP and the command line go through `recorder_process::control`.
+  An app that falls behind is disconnected, so it notices and connects again.
 - **Reattach.** At startup the app connects to a running recorder and emits
   `recording-attached`. The screen shows the recording again without announcing
   it as new.
@@ -404,7 +405,7 @@ the program is in `crates/tingskriver-host/src/bin`.
   meeting and then removes the file, so a recording that ends while no app runs
   becomes a meeting at the next start.
 - **Without the app** the recording goes on for at most two hours and is then
-  stopped and saved. "Afslut" stops and saves it first. Sleep and logoff are
+  stopped and saved; a stop that fails is tried again. "Afslut" stops and saves it first. Sleep and logoff are
   handled in the recorder.
 - **If the recorder dies**, the raw tracks are offered for recovery as after any
   crash. If it cannot be started, core records in the app as before, and the
