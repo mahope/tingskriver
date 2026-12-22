@@ -21,6 +21,10 @@ pub struct JobSpec {
     #[serde(default)]
     pub extra_languages: Vec<String>,
     pub offset_ms: u64,
+    /// "Møde i lokalet": several people share the microphone, so that track is
+    /// diarised too and labelled "Taler N" instead of the microphone label.
+    #[serde(default)]
+    pub in_room: bool,
     /// Optional snapshot for "run again with another provider". Never keys.
     pub providers: Option<crate::providers::ProvidersConfig>,
     #[serde(default)]
@@ -37,6 +41,7 @@ impl JobSpec {
             language: "da".into(),
             extra_languages: Vec::new(),
             offset_ms: 0,
+            in_room: false,
             providers: None,
             hotwords: Default::default(),
         }

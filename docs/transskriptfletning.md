@@ -17,8 +17,11 @@ samme optagelsesstart; adapteren skal sikre fælles tidsakse.
   Begge segmenter markeres, også ved indlejrede intervaller og overlap inden for
   samme spor. Tekster sammenskrives aldrig. Berørende endepunkter og nul-længde
   tæller ikke som overlap.
-- Mikrofonens taler er altid `Taler::Mig`, uanset inputtaler og diarisering.
-  `taler_mangler` er altid falsk for mikrofonen.
+- Mikrofonens taler er `Taler::Mig`, uanset inputtaler og diarisering, og
+  `taler_mangler` er falsk. Undtagelsen er `mikrofon_delt` (møde i lokalet):
+  så nummereres mikrofonen som systemsporet, styret af `mikrofon_diariseret`,
+  og uden id er den `Ukendt taler`. Numrene er fælles for de to spor, men
+  samme id på hvert spor er to forskellige talere.
 - Når `system_diariseret` er sand, får hvert ikke-tomt system-id et nummer ved
   første optræden i det sorterede resultat. Samme id får samme nummer. Id'er
   sammenlignes præcist og uden fortolkning af fx `0` og `SPEAKER_01`.

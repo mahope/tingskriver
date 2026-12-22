@@ -151,6 +151,54 @@ fn labels_use_configuration_and_identity_is_independent_of_label() {
     assert_eq!(Taler::Nummereret(2).label(&config), "Taler 2");
 }
 
+fn spoken(start_ms: u64, taler: Option<&str>) -> Segment {
+    Segment {
+        start_ms,
+        slut_ms: start_ms + 1,
+        tekst: String::new(),
+        taler: taler.map(str::to_string),
+    }
+}
+
+fn labels(mic: &[Segment], system: &[Segment], config: &MergeConfig) -> Vec<String> {
+    merge(mic, system, config)
+        .iter()
+        .map(|s| s.taler.label(config).into_owned())
+        .collect()
+}
+
+#[test]
+fn shared_microphone_is_numbered_and_tracks_never_share_a_speaker() {
+    let mic = [
+        spoken(0, Some("0")),
+        spoken(2, Some("1")),
+        spoken(4, Some("2")),
+        spoken(8, Some("0")),
+    ];
+    let system = [spoken(6, Some("0"))];
+    let config = MergeConfig {
+        system_diariseret: true,
+        mikrofon_delt: true,
+        mikrofon_diariseret: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        labels(&mic, &system, &config),
+        ["Taler 1", "Taler 2", "Taler 3", "Taler 4", "Taler 1"]
+    );
+}
+
+#[test]
+fn shared_microphone_without_diarisation_is_unknown_not_me() {
+    let config = MergeConfig {
+        mikrofon_delt: true,
+        ..Default::default()
+    };
+    let out = merge(&[spoken(0, Some("0"))], &[], &config);
+    assert_eq!(out[0].taler, Taler::Ukendt);
+    assert!(out[0].taler_mangler);
+}
+
 #[test]
 fn whitespace_id_is_missing_and_zero_length_does_not_hide_overlap() {
     let mic = vec![Segment {

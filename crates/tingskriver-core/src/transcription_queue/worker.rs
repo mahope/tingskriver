@@ -125,7 +125,11 @@ where
     let clock = || now.saturating_add(started.elapsed().as_secs().min(i64::MAX as u64) as i64);
     let mut tracks = Vec::new();
     for (name, path, diarize) in [
-        ("microphone", Some(job.spec.microphone.as_path()), false),
+        (
+            "microphone",
+            Some(job.spec.microphone.as_path()),
+            job.spec.in_room,
+        ),
         ("system", job.spec.system.as_deref(), true),
     ] {
         let Some(path) = path else { continue };
@@ -190,6 +194,8 @@ where
             job.spec.microphone_label.clone()
         },
         system_diariseret: system.is_some_and(|t| !t.speakers_missing),
+        mikrofon_delt: job.spec.in_room,
+        mikrofon_diariseret: !mic.speakers_missing,
         ..Default::default()
     };
     let mic = segments(mic, job.spec.offset_ms);
@@ -202,7 +208,9 @@ where
         "overlap": s.overlapper,
         "source": match s.kilde { crate::transcript_merge::Kilde::Mikrofon => "microphone", crate::transcript_merge::Kilde::System => "system" },
     })).collect();
-    Ok(json!({"tracks": tracks, "segments": merged, "language": job.spec.language}))
+    Ok(
+        json!({"tracks": tracks, "segments": merged, "language": job.spec.language, "inRoom": job.spec.in_room}),
+    )
 }
 
 fn segments(transcript: &Transcription, offset: u64) -> Vec<Segment> {

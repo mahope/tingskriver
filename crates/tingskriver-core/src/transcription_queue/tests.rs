@@ -1082,3 +1082,168 @@ fn a_job_carries_the_language_settings_and_defaults_stay_danish() {
     assert_eq!(spec.language, "en");
     assert_eq!(spec.extra_languages, ["da"]);
 }
+
+/// Run one job with a microphone and a system track against a fake provider.
+/// Returns the job id and the two requests, microphone first.
+async fn run_two_tracks(
+    queue: &Queue,
+    dir: &std::path::Path,
+    in_room: bool,
+    mic_reply: &[(f64, f64, &str, Option<&str>)],
+    system_reply: &[(f64, f64, &str, Option<&str>)],
+    now: i64,
+) -> (String, Vec<String>) {
+    use fake_server::{FakeServer, Reply};
+    let body = |segments: &[(f64, f64, &str, Option<&str>)]| {
+        let segments: Vec<_> = segments
+            .iter()
+            .map(|(start, end, text, speaker)| {
+                serde_json::json!({"start": start, "end": end, "text": text, "speaker": speaker})
+            })
+            .collect();
+        let text = if segments.is_empty() { "" } else { "tale" };
+        serde_json::json!({"text": text, "segments": segments}).to_string()
+    };
+    let server = FakeServer::start(vec![
+        Reply::ok(&body(mic_reply)),
+        Reply::ok(&body(system_reply)),
+    ])
+    .await;
+    let mic = dir.join("mic.wav");
+    std::fs::write(&mic, [1]).unwrap();
+    let mut spec = JobSpec::new("m", mic.clone(), Some(mic));
+    spec.in_room = in_room;
+    let id = queue.enqueue(&spec, now).await.unwrap();
+    queue
+        .run_once_at(
+            &service(dir),
+            &remote_config(&server.base_url),
+            |_, _| async { panic!("remote only") },
+            |_| {},
+            now,
+        )
+        .await
+        .unwrap();
+    (id, server.requests())
+}
+
+#[tokio::test]
+async fn remote_meeting_does_not_diarise_the_microphone() {
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::open_memory().await.unwrap();
+    let (_, requests) = run_two_tracks(
+        &queue,
+        dir.path(),
+        false,
+        &[(0.0, 1.0, "Hej", Some("0"))],
+        &[(1.0, 2.0, "Dav", Some("0"))],
+        0,
+    )
+    .await;
+    assert!(!requests[0].contains("name=\"diarize\""));
+    assert!(requests[1].contains("name=\"diarize\""));
+    let version = queue.current_version("m", 0).await.unwrap().unwrap();
+    assert_eq!(speakers(&version), ["Mig", "Taler 1"]);
+}
+
+#[tokio::test]
+async fn in_room_meeting_labels_three_speakers_with_timestamps() {
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::open_memory().await.unwrap();
+    let (_, requests) = run_two_tracks(
+        &queue,
+        dir.path(),
+        true,
+        &[
+            (0.0, 2.0, "Hej", Some("a")),
+            (2.0, 4.0, "Dav", Some("b")),
+            (4.0, 6.0, "Godmorgen", Some("c")),
+        ],
+        &[],
+        0,
+    )
+    .await;
+    assert!(requests[0].contains("name=\"diarize\""));
+    let version = queue.current_version("m", 0).await.unwrap().unwrap();
+    assert_eq!(speakers(&version), ["Taler 1", "Taler 2", "Taler 3"]);
+    let starts: Vec<_> = version.result["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["startMs"].as_u64().unwrap())
+        .collect();
+    assert_eq!(starts, [0, 2000, 4000]);
+}
+
+#[tokio::test]
+async fn in_room_names_follow_speakers_on_rerun_and_stay_on_their_track() {
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::open_memory().await.unwrap();
+    // Anna is in the room, Bo is remote, and they talk at the same time.
+    let (first, _) = run_two_tracks(
+        &queue,
+        dir.path(),
+        true,
+        &[
+            (0.0, 10.0, "Hej", Some("a")),
+            (10.0, 20.0, "Dav", Some("c")),
+        ],
+        &[(0.0, 9.0, "Halløj", Some("b"))],
+        0,
+    )
+    .await;
+    assert_eq!(
+        speakers(&queue.current_version("m", 0).await.unwrap().unwrap()),
+        ["Taler 1", "Taler 2", "Taler 3"]
+    );
+    queue.set_speaker_name(&first, 1, "Anna").await.unwrap();
+    queue.set_speaker_name(&first, 2, "Bo").await.unwrap();
+    // Rerun: the two in the room are numbered in another order.
+    let (second, _) = run_two_tracks(
+        &queue,
+        dir.path(),
+        true,
+        &[
+            (1.0, 10.0, "Hej", Some("z")),
+            (10.0, 20.0, "Dav", Some("y")),
+        ],
+        &[(0.0, 9.0, "Halløj", Some("q"))],
+        1,
+    )
+    .await;
+    let version = queue.current_version("m", 0).await.unwrap().unwrap();
+    assert_eq!(version.job_id, second);
+    // Starts: Bo at 0 s (system), Anna at 1 s, the third at 10 s.
+    assert_eq!(speakers(&version), ["Taler 2", "Taler 1", "Taler 3"]);
+    assert_eq!(
+        queue.speaker_names(&second).await.unwrap(),
+        [(1, "Anna".to_string()), (2, "Bo".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn turning_in_room_off_does_not_hand_room_names_to_remote_speakers() {
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::open_memory().await.unwrap();
+    let (first, _) = run_two_tracks(
+        &queue,
+        dir.path(),
+        true,
+        &[(0.0, 10.0, "Hej", Some("a"))],
+        &[],
+        0,
+    )
+    .await;
+    queue.set_speaker_name(&first, 1, "Anna").await.unwrap();
+    run_two_tracks(
+        &queue,
+        dir.path(),
+        false,
+        &[(0.0, 10.0, "Hej", None)],
+        &[(0.0, 10.0, "Halløj", Some("b"))],
+        1,
+    )
+    .await;
+    let version = queue.current_version("m", 0).await.unwrap().unwrap();
+    assert_eq!(speakers(&version), ["Mig", "Taler 2"]);
+}
