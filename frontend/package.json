@@ -73,7 +73,7 @@
         "framer-motion": "^11.15.0",
         "lodash": "^4.17.21",
         "lucide-react": "^0.469.0",
-        "next": "^15.5.29",
+        "next": "^15.5.31",
         "radix-ui": "^1.4.3",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
@@ -87,7 +87,9 @@
     },
     "// pnpm.overrides": {
         "prosemirror-view": "GHSA-c8x8-7fp4-3x9w",
-        "next@15>postcss": "GHSA-6g55-p6wh-862q, GHSA-r28c-9q8g-f849"
+        "next@15>postcss": "GHSA-6g55-p6wh-862q, GHSA-r28c-9q8g-f849",
+        "@blocknote/shadcn>zod": "GHSA-mrhx-c7xc-m3w5",
+        "parse5@7": "GHSA-wp8c-jm64-5g84"
     },
     "pnpm": {
         "overrides": {
@@ -96,7 +98,9 @@
             "prosemirror-view": "1.42.9",
             "next@15>postcss": "8.5.33",
             "prosemirror-transform": "1.10.4",
-            "prosemirror-tables": "1.8.1"
+            "prosemirror-tables": "1.8.1",
+            "@blocknote/shadcn>zod": "^4.6.7",
+            "parse5@7": "8.1.1"
         }
     },
     "devDependencies": {
