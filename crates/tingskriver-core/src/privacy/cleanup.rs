@@ -167,14 +167,12 @@ mod tests {
             .connect("sqlite::memory:")
             .await
             .unwrap();
-        sqlx::raw_sql(
-            "CREATE TABLE meetings (id TEXT PRIMARY KEY, created_at TEXT, folder_path TEXT);
-             CREATE TABLE transcripts (meeting_id TEXT);
-             CREATE TABLE transcription_jobs (meeting_id TEXT, status TEXT);",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        // The queue creates its own table, with more columns than the job reads.
+        sqlx::raw_sql("CREATE TABLE transcription_jobs (meeting_id TEXT, status TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
         pool
     }
 
@@ -191,15 +189,22 @@ mod tests {
         ] {
             std::fs::write(folder.join(name), b"synthetic").unwrap();
         }
-        sqlx::query("INSERT INTO meetings VALUES (?, ?, ?)")
-            .bind(id)
-            .bind(chrono::Utc::now())
-            .bind(folder.to_str().unwrap())
-            .execute(pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path)
+             VALUES (?, 'Syntetisk møde', ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(chrono::Utc::now())
+        .bind(chrono::Utc::now())
+        .bind(folder.to_str().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
         if transcript {
-            sqlx::query("INSERT INTO transcripts VALUES (?)")
+            sqlx::query(
+                "INSERT INTO transcripts (id, meeting_id, transcript, timestamp) VALUES (?, ?, 'x', '')",
+            )
+                .bind(format!("t-{id}"))
                 .bind(id)
                 .execute(pool)
                 .await
@@ -229,9 +234,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(report.deleted, 0);
-        let never = delete_due(&pool, MeetingRetention::Never, SystemTime::now() + 999 * DAY, || false)
-            .await
-            .unwrap();
+        let never = delete_due(
+            &pool,
+            MeetingRetention::Never,
+            SystemTime::now() + 999 * DAY,
+            || false,
+        )
+        .await
+        .unwrap();
         assert_eq!(never.deleted, 0);
 
         let later = SystemTime::now() + 8 * DAY;

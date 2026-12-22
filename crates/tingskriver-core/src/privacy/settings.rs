@@ -41,6 +41,14 @@ pub fn save(dir: &Path, settings: PrivacySettings) -> Result<(), String> {
     std::fs::rename(&tmp, dir.join(FILE)).map_err(|_| failed())
 }
 
+/// Change one choice on top of what is saved now, so a caller holding an older
+/// copy never puts the other choices back.
+pub fn update(dir: &Path, change: impl FnOnce(&mut PrivacySettings)) -> Result<(), String> {
+    let mut settings = load(dir)?;
+    change(&mut settings);
+    save(dir, settings)
+}
+
 #[cfg(test)]
 #[allow(clippy::disallowed_methods)]
 mod tests {
@@ -59,7 +67,16 @@ mod tests {
         };
         save(dir.path(), wanted).unwrap();
         assert_eq!(load(dir.path()).unwrap(), wanted);
+        update(dir.path(), |s| s.private_hours = 8).unwrap();
+        assert_eq!(
+            load(dir.path()).unwrap(),
+            PrivacySettings {
+                private_hours: 8,
+                ..wanted
+            }
+        );
         std::fs::write(dir.path().join(FILE), b"{").unwrap();
         assert!(load(dir.path()).is_err());
+        assert!(update(dir.path(), |s| s.private_hours = 1).is_err());
     }
 }

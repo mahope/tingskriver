@@ -32,9 +32,9 @@ use super::secrets;
 use super::settings::{self, DictationSettings};
 use super::sound::{self, Sound};
 use super::store::{NewHistoryEntry, Store};
-use crate::privacy::retention::DictationRetention;
 use super::syv;
 use super::timings::{LatencyReport, LatencyWarning, NewTiming, Timings, LATENCY_WARNING_EVENT};
+use crate::privacy::retention::DictationRetention;
 
 /// Emitted to the main window when the history list changes.
 pub const HISTORY_CHANGED_EVENT: &str = "dictation-history-changed";
@@ -667,7 +667,7 @@ fn control_loop(service: Arc<Service>, rx: Receiver<(ChordSignal, Instant, Optio
                             .cloned()
                     });
                     service.overlay.set_mode(mode.as_ref());
-                service.overlay.set_private(service.private.is_active());
+                    service.overlay.set_private(service.private.is_active());
                     let _ = service.app.emit("dictation-mode-changed", &mode);
                     // Load the local model while the user speaks, so neither
                     // the local engine nor the fallback pays for a load.
@@ -1358,7 +1358,7 @@ impl Service {
                 .unwrap_or(released_at);
             let private = self.private.active_since(began);
             if !private {
-            log::info!(
+                log::info!(
             "Dictation steps: start {} ms, capture {capture_ms} ms, transcribe {transcribe_ms} ms, polish {} ms, insert {} ms",
             start_ms.map(|ms| ms.to_string()).unwrap_or_else(|| "-".to_string()),
             polish_ms.map(|ms| ms.to_string()).unwrap_or_else(|| "-".to_string()),
@@ -1366,15 +1366,15 @@ impl Service {
         );
             }
             if !private {
-            self.record_timing(NewTiming {
-                created_at: now_ms(),
-                provider: transcript.engine.as_str(),
-                fallback: transcript.fallback_reason.is_some(),
-                inserted: insert_method.is_some(),
-                steps,
-            })
-            .await;
-            log::info!(
+                self.record_timing(NewTiming {
+                    created_at: now_ms(),
+                    provider: transcript.engine.as_str(),
+                    fallback: transcript.fallback_reason.is_some(),
+                    inserted: insert_method.is_some(),
+                    steps,
+                })
+                .await;
+                log::info!(
             "Dictation: {latency_ms} ms from release to text (engine {}, {audio_ms} ms audio, {} chars, app {}, method {})",
             transcript.engine.as_str(),
             text.chars().count(),
@@ -1477,8 +1477,8 @@ impl Service {
     ) {
         let created_at = now_ms();
         // Unreadable settings keep no new audio.
-        let keep_audio = settings.keep_audio
-            && self.audio_retention() == Some(DictationRetention::Hours24);
+        let keep_audio =
+            settings.keep_audio && self.audio_retention() == Some(DictationRetention::Hours24);
         let audio_path = if keep_audio {
             let path = self.audio_dir.join(format!("{created_at}.wav"));
             let audio_dir = self.audio_dir.clone();

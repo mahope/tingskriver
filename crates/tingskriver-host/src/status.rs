@@ -197,6 +197,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_tray_switches_private_mode_and_says_when_it_is_on() {
+        use tingskriver_core::strings::privacy as text;
+        let mut status = ready();
+        assert_eq!(
+            status.menu(MenuEntry::PrivateMode).text,
+            text::TRAY_PRIVATE_ON
+        );
+        assert!(!status.tooltip().contains(text::TRAY_PRIVATE_TOOLTIP));
+        status.private = true;
+        assert_eq!(
+            status.menu(MenuEntry::PrivateMode).text,
+            text::TRAY_PRIVATE_OFF
+        );
+        assert!(status.tooltip().contains(text::TRAY_PRIVATE_TOOLTIP));
+    }
+
+    #[test]
     fn native_menu_ids_are_unique_and_include_about() {
         let ids: std::collections::HashSet<_> =
             MenuEntry::ALL.iter().map(|entry| entry.id()).collect();

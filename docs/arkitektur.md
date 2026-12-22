@@ -624,9 +624,24 @@ and logs only counts. Duplicate paths are removed once; absent files are safe
 to retry. It never traverses folders or infers transcript paths. Unlinking is
 not secure storage-block erasure and does not remove backups or other copies.
 
-The host must supply the audio inventory, protect recordings and files still in
-use, and invoke planning/execution after completion and on later cleanup runs.
-UI controls, lifecycle wiring and private mode remain follow-up work for #63.
+The choices are saved in `privacy.json` (`privacy::settings`); the defaults
+keep dictation audio for 24 hours and meeting audio for ever, and an unreadable
+file deletes nothing. `privacy::cleanup` builds the meeting inventory and the
+GPUI host runs it every ten minutes: only `audio.*`, `microphone.*` and
+`system.*` in a folder with `metadata.json`, only for meetings that have a
+transcript and no unfinished transcription job, never a folder with raw tracks,
+and not while anything records, finalizes, imports or retranscribes.
+
+`privacy::private_mode` is one in-memory switch (tray and Privatliv page), so it
+is off after a restart. A dictation made while it was on at any point saves no
+history, audio or timings, the pill shows a lock, and delivery pauses without
+changing its saved policy. Meeting recordings are not affected.
+
+`privacy::report` renders the rows the Privatliv page shows and copies. It
+takes dictation, polishing and summary from `flows::overview`, leaves Syv.ai
+out without its key, and adds delivery targets, calendar and update check. The
+provider chains for meeting transcription and the assistant are left out, as
+nothing runs them yet: meetings are always shown as transcribed locally.
 
 ## Speaker identity and suggestions
 

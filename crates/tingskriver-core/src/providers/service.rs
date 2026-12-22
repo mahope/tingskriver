@@ -180,9 +180,7 @@ impl ProviderService {
     /// at once. Migrates first, so saving never hides the old settings.
     pub async fn set_local_only(&self, pool: &SqlitePool, on: bool) -> Result<(), String> {
         let dictation = dictation_settings(&self.dir).await;
-        let mut config = self
-            .load_or_migrate(Some(pool), dictation.as_ref())
-            .await?;
+        let mut config = self.load_or_migrate(Some(pool), dictation.as_ref()).await?;
         config.local_only = on;
         let service = self.clone();
         tokio::task::spawn_blocking(move || service.save(&config))

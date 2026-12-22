@@ -30,8 +30,16 @@ Structured meeting reports send the transcript and your own notes, including not
 
 1. Use the built-in models for transcription and summaries (the default for summaries).
 2. Set the dictation engine to "local" or do not enter a Syv.ai key.
-3. Do not add an AI provider, a calendar address or a delivery target, or switch on "Kun lokal" and "Privat tilstand".
+3. Do not add an AI provider, a calendar address or a delivery target, or switch on "Kun lokal" and "Privat tilstand". Leave AI tools (MCP) off.
 4. Download the models once, or copy them into the models folder, and set `TINGSKRIVER_UPDATE_FEED=off` if you do not want update checks.
+
+## See and control it in the app
+
+Settings > "Åbn privatliv" (current app) lists what can leave the machine with your configuration, and has these switches:
+
+- **Kun lokal** blocks AI providers over the network and all delivery. The calendar, AI tools over MCP, the update check and model downloads are not covered.
+- **Privat tilstand** (also in the tray): dictation saves no text, audio or statistics, and delivery pauses. Meeting recordings are saved as usual. It is off again after a restart.
+- **Automatic deletion of audio**: dictation audio after 24 hours (default) or never saved; meeting audio never (default), after 7 or 30 days, or once the meeting has a transcript. Text, summaries and notes are kept. Files are removed without the recycle bin, but this is not secure erasure and does not reach backups or copies.
 
 ## Where your data is stored
 

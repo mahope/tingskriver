@@ -589,14 +589,17 @@ pub enum Page {
     /// Not in the sidebar: a sub-page of Indstillinger > Transskription
     /// (docs/design-paritet.md, Job 6), also `--page måling`.
     Measurement,
+    /// Privatliv, a sub-page of Indstillinger, also `--page privatliv`.
+    Privacy,
 }
 
 impl Page {
     /// Every page, in sidebar order; the screenshot inventory too.
-    pub const ALL: [Page; 5] = [
+    pub const ALL: [Page; 6] = [
         Page::Home,
         Page::Dictation,
         Page::Measurement,
+        Page::Privacy,
         Page::Settings,
         Page::About,
     ];
@@ -610,6 +613,7 @@ impl Page {
             "about" | "om" => Some(Page::About),
             "settings" | "indstillinger" => Some(Page::Settings),
             "measurement" | "måling" => Some(Page::Measurement),
+            "privacy" | "privatliv" => Some(Page::Privacy),
             _ => None,
         }
     }
@@ -660,6 +664,14 @@ pub enum FixtureVariant {
     ImportRunning,
     /// The import dialog after a failed import.
     ImportFailed,
+    /// Privatliv with cloud providers, delivery and calendar set up.
+    PrivacyCloud,
+    /// Privatliv with the warning before meeting audio is deleted.
+    PrivacyConfirm,
+    /// The cloud configuration scrolled to the switches, private mode on.
+    PrivacyControls,
+    /// The end of the cloud configuration: the deletion choices and the link.
+    PrivacyEnd,
 }
 
 pub use crate::pages::settings::SettingsTab;
@@ -781,6 +793,32 @@ impl Shell {
                 .meetings
                 .update(cx, |meetings, _| meetings.freeze(list));
             shell.sidebar_collapsed = variant == FixtureVariant::SidebarCollapsed;
+            if page == Page::Privacy {
+                let end = variant == FixtureVariant::PrivacyEnd;
+                let controls = variant == FixtureVariant::PrivacyControls;
+                let cloud = end || controls || variant == FixtureVariant::PrivacyCloud;
+                shell.model.update(cx, |m, _| {
+                    m.settings.privacy = crate::pages::privacy::PrivacyModel::fixture(cloud);
+                    if end {
+                        m.settings.privacy.scroll.scroll_to_bottom();
+                    }
+                    if controls {
+                        // Past the overview, so the switches are in view.
+                        let offset = gpui::point(gpui::px(0.), gpui::px(-600.));
+                        m.settings.privacy.scroll.set_offset(offset);
+                    }
+                });
+            }
+            if variant == FixtureVariant::PrivacyConfirm {
+                window.defer(cx, |window, cx| {
+                    crate::pages::privacy::confirm_deletion(
+                        tingskriver_core::strings::privacy::CONFIRM_MEETING,
+                        |_| {},
+                        window,
+                        cx,
+                    )
+                });
+            }
             if let FixtureVariant::Settings(tab) = variant {
                 shell.settings.select_tab(tab);
             }
@@ -1010,6 +1048,7 @@ impl Render for Shell {
                 (None, Page::Dictation) => self.dictation_page(cx),
                 (None, Page::Settings) => self.settings_page(cx),
                 (None, Page::Measurement) => self.measurement_page(cx),
+                (None, Page::Privacy) => self.privacy_page(cx),
             }
         };
         let sidebar = failure.is_none() && onboarding.is_none();

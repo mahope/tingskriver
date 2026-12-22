@@ -58,7 +58,9 @@ impl Status {
 
     /// Whether the privacy settings block delivery (Tauri's `blocked`).
     fn blocked(&self) -> bool {
-        self.policy.local_only || self.policy.private
+        self.policy.local_only
+            || self.policy.private
+            || tingskriver_core::privacy::private_mode::global().is_active()
     }
 
     /// Changes only, so the 15 s poll does not redraw an unchanged page.
@@ -89,6 +91,11 @@ impl std::fmt::Debug for DeliveryModel {
 }
 
 impl DeliveryModel {
+    /// The queue, once the host has opened it.
+    pub(crate) fn opened(&self) -> Option<Delivery> {
+        self.service.as_ref()?.get().cloned()
+    }
+
     /// A loaded, empty queue for screenshot fixtures.
     #[cfg(feature = "screenshot-tests")]
     pub(crate) fn fixture() -> Self {

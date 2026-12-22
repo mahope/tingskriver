@@ -99,6 +99,8 @@ pub(crate) struct SettingsModel {
     pub(crate) appearance_saves: u64,
     /// Aflevering af referat (`settings_delivery`).
     pub(crate) delivery: super::settings_delivery::DeliveryModel,
+    /// The Privatliv sub-page (`privacy`).
+    pub(crate) privacy: super::privacy::PrivacyModel,
     /// The saved engine and summary model (Job 6, `settings_tabs`).
     pub(crate) saved_models: super::settings_tabs::SavedModels,
     /// Whether Windows keeps crash dumps; `None` outside Windows.
@@ -195,7 +197,10 @@ pub(crate) const MEASUREMENT_BACK: (Page, SettingsTab) =
 
 /// Whether "Tilbage" may return to `page`.
 fn returns_here(page: Page) -> bool {
-    !matches!(page, Page::Settings | Page::Measurement | Page::About)
+    !matches!(
+        page,
+        Page::Settings | Page::Measurement | Page::Privacy | Page::About
+    )
 }
 
 /// The MCP access levels in the order of Tauri's select.
@@ -563,6 +568,12 @@ impl Shell {
 
         let delivery = self.delivery_settings(cx);
 
+        let privacy = h_flex().child(
+            controls::button("open-privacy", Variant::Outline)
+                .label(strings::privacy::OPEN)
+                .on_click(cx.listener(|this, _, _, cx| this.open_privacy(cx))),
+        );
+
         let quit = controls::button("quit", Variant::Outline)
             .label(strings::QUIT)
             .on_click(|_, _, cx| cx.quit());
@@ -577,6 +588,14 @@ impl Shell {
                 Some(strings::APPEARANCE_HELP),
                 appearance.into_any_element(),
                 true,
+                cx,
+            ))
+            .child(settings_section(
+                "settings-privacy",
+                Some(heading(strings::privacy::TITLE, Level::Section).into_any_element()),
+                Some(strings::privacy::SECTION_HELP),
+                privacy.into_any_element(),
+                false,
                 cx,
             ))
             .child(settings_section(
@@ -1443,6 +1462,7 @@ mod tests {
         assert!(returns_here(Page::Dictation));
         assert!(!returns_here(Page::Settings));
         assert!(!returns_here(Page::Measurement));
+        assert!(!returns_here(Page::Privacy));
         assert!(!returns_here(Page::About));
     }
 

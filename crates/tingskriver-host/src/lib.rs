@@ -168,6 +168,7 @@ impl Host {
         ensure_shortcut_file(&bridge);
         if !host.dictation_blocked {
             // Old meeting audio, when the user has chosen automatic deletion.
+            // Not beside the old app: it may be reading the same recordings.
             let cleanup_host: HostHandle = bridge.clone();
             host.tasks.push(runtime.spawn(async move {
                 use tingskriver_core::privacy::cleanup;
@@ -181,8 +182,12 @@ impl Host {
                     else {
                         continue;
                     };
-                    if let Err(e) = cleanup::run(&dir, database.pool()).await {
-                        log::warn!("Audio retention: {e}");
+                    match cleanup::run(&dir, database.pool()).await {
+                        Ok(report) if report.failed > 0 => {
+                            log::warn!("Audio retention: {} files remain", report.failed)
+                        }
+                        Ok(_) => {}
+                        Err(e) => log::warn!("Audio retention: {e}"),
                     }
                 }
             }));

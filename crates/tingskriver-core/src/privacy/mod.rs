@@ -40,6 +40,19 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn the_local_only_switch_applies_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let service = ProviderService::new(dir.path(), Arc::new(CredentialManager));
+        service.save(&ProvidersConfig::default()).unwrap();
+        assert!(check_network(dir.path()).await.is_ok());
+        service.set_local_only(&pool, true).await.unwrap();
+        assert!(check_network(dir.path()).await.is_err());
+        service.set_local_only(&pool, false).await.unwrap();
+        assert!(check_network(dir.path()).await.is_ok());
+    }
+
+    #[tokio::test]
     async fn invalid_settings_never_allow_network() {
         let dir = tempfile::tempdir().unwrap();
         assert!(!local_only_in(dir.path()).await.unwrap());

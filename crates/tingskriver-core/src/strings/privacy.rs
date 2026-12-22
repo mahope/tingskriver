@@ -23,28 +23,35 @@ catalogue! {
     FUNCTION_DICTATION = "Diktering";
     FUNCTION_POLISH = "Polering af diktering";
     FUNCTION_SUMMARY = "Referat";
-    FUNCTION_ASSISTANT = "Assistent";
     FUNCTION_DELIVERY = "Aflevering af referat";
+    FUNCTION_MCP = "AI-værktøjer (MCP)";
     FUNCTION_CALENDAR = "Kalender";
     FUNCTION_UPDATES = "Opdateringstjek";
 
     DATA_AUDIO = "Lyd";
     DATA_AUDIO_DICTIONARY = "Lyd og ordbog";
-    DATA_TEXT = "Tekst";
     DATA_DICTATED_TEXT = "Dikteret tekst";
     DATA_SUMMARY = "Transskript, noter og prompt";
     DATA_DELIVERY = "Transskript, referat, noter og mødeoplysninger";
+    DATA_MCP_METADATA = "Titler, datoer, varighed og opgaver";
+    DATA_MCP_MEETINGS = "Mødeoplysninger";
+    DATA_MCP_SUMMARY = "referat og opgaver";
+    DATA_MCP_NOTES = "noter";
+    DATA_MCP_TRANSCRIPT = "transskript";
+    DATA_MCP_SPEAKERS = "talere";
+    DATA_MCP_DICTATIONS = "dikteringer";
     DATA_CALENDAR = "Forespørgsel med din IP-adresse";
     DATA_UPDATES = "IP-adresse og versionsnummer";
 
     DESTINATION_LOCAL = "Indbygget lokal model";
     DESTINATION_CUSTOM = "Din egen adresse";
+    DESTINATION_MCP = "Det AI-værktøj, du har forbundet";
     DESTINATION_CALENDAR = "Værten bag din private kalenderadresse";
     DESTINATION_UPDATES = "GitHub";
     DELIVERY_FOLDER = "mappe";
 
     LOCAL_ONLY_TITLE = "Kun lokal";
-    LOCAL_ONLY_HINT = "Blokerer alle AI-udbydere over netværket og al aflevering. Kalender, opdateringstjek og hentning af modeller er ikke omfattet.";
+    LOCAL_ONLY_HINT = "Blokerer alle AI-udbydere over netværket og al aflevering. Kalender, AI-værktøjer (MCP), opdateringstjek og hentning af modeller er ikke omfattet.";
     LOCAL_ONLY_SAVE_FAILED = "\"Kun lokal\" kunne ikke gemmes";
 
     PRIVATE_TITLE = "Privat tilstand";

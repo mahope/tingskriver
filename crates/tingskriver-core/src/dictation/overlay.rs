@@ -5,7 +5,10 @@
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OverlayState {
-    Recording { level: f32, locked: bool },
+    Recording {
+        level: f32,
+        locked: bool,
+    },
     Processing,
     Error,
     /// Nothing was inserted, and why (short Danish text, never the field's
