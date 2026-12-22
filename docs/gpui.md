@@ -73,6 +73,18 @@ grafikkortet") with the log path and a "Prøv igen" button that starts the
 app again. It never leaves a silent, frozen window. Other panics are only
 logged, because tokio catches panics in core tasks.
 
+**A panic on the UI thread ends the app on Windows.** GPUI runs its tasks
+inside a window procedure (`extern "system"`), which cannot unwind, so Rust
+aborts after the panic is logged ("panic in a function that cannot unwind").
+There is no `catch_unwind` around it: the window procedure belongs to
+`gpui-pre-windows`, and an entity that was being updated is lost after a
+panic, so the app could not carry on safely. Avoid the panic instead. The one
+seen in practice (#311): `WindowHandle<Root>::update` holds `Root` while its
+closure runs, and gpui-component's `push_notification`, `open_dialog` and
+`close_dialog` read `Root` again. The app therefore keeps its main window as
+an `AnyWindowHandle`. `src/ui/window_tests.rs` covers the messages from
+outside the window and 20 recordings in a row.
+
 ## The shell
 
 `crates/tingskriver-app` (library plus a thin `main.rs`):

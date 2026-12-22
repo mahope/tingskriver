@@ -40,6 +40,9 @@ jobs:
           cache-on-failure: true
       - name: Compare all GPUI screens in light and dark
         run: cargo test --locked -p tingskriver-app --features screenshot-tests --test screenshots
+      # Notifications and dialogs from outside the window, 20 recordings (#311).
+      - name: Test the main window without a screen
+        run: cargo test --locked -p tingskriver-app --features screenshot-tests --lib
       - name: Prove the native watchdog kills a stuck process
         run: python3 scripts/test-gpui-watchdog.py
       - name: Prove a changed production color fails
