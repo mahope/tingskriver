@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{AnyWindowHandle, TestAppContext};
-use gpui_component::WindowExt as _;
 use serde_json::json;
 use tingskriver_core::audio::recording_commands::RecordingSnapshot;
 use tingskriver_core::host::{HostExt as _, HostHandle};
