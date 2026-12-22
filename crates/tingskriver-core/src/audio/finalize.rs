@@ -1333,6 +1333,32 @@ mod tests {
         drop(guard);
     }
 
+    /// After a restart the startup pass and the hand-over of the recording
+    /// both want to encode the folder: one does, and both report its result.
+    #[test]
+    fn a_handed_over_recording_waits_for_the_startup_pass() {
+        let ffmpeg = ffmpeg().expect("ffmpeg");
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), 2);
+        let claimed = FolderGuard::acquire(dir.path()).unwrap();
+        let waiting = {
+            let (folder, ffmpeg) = (dir.path().to_path_buf(), ffmpeg.clone());
+            std::thread::spawn(move || finalize_after_stop(&folder, Some(&ffmpeg)))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!waiting.is_finished());
+        drop(claimed);
+        assert_eq!(waiting.join().unwrap().status, AudioSaveStatus::Ok);
+        assert!(!dir.path().join(RAW_DIR).exists());
+
+        // Encoded and tidied up already: the same answer, not a failure.
+        let again = finalize_after_stop(dir.path(), Some(&ffmpeg));
+        assert_eq!(again.status, AudioSaveStatus::Ok);
+        assert_eq!(again.audio_file, Some(dir.path().join(MIXED_FILE)));
+        assert_eq!(again.track_files.len(), 2);
+        assert!((again.duration_seconds - 2.0).abs() < 0.2);
+    }
+
     #[test]
     fn missing_entire_track_remains_partial() {
         let dir = tempfile::tempdir().unwrap();

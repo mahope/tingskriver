@@ -247,7 +247,6 @@ fn apply_event(state: &mut RecorderState, name: &str, payload: &Value) -> Vec<Ef
             state.storage_error = None;
         }
         "recording-started" if state.phase.yields_to_core() => {
-            state.reattached = false;
             state.phase = Phase::Recording;
             state.seconds = 0;
             state.levels = [0.0; 3];
@@ -265,6 +264,7 @@ fn apply_event(state: &mut RecorderState, name: &str, payload: &Value) -> Vec<Ef
             state.levels = [0.0; 3];
         }
         "recording-stopped" => {
+            state.reattached = false;
             state.levels = [0.0; 3];
             state.notice = None;
             state.storage_error = None;

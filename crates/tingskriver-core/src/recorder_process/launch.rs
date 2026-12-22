@@ -59,7 +59,9 @@ impl Installed {
                 .arg("--data-dir")
                 .arg(&self.data_dir)
                 .args(["--instance", instance]);
-            if let Some(dir) = exe.parent() {
+            // Elsewhere a folder in use can be replaced, and the recordings
+            // folder may be relative to the app's.
+            if let Some(dir) = exe.parent().filter(|_| cfg!(windows)) {
                 command.current_dir(dir);
             }
             spawn_detached(command)

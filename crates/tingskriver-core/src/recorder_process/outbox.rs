@@ -103,7 +103,10 @@ mod tests {
         assert!(outbox.waiting().is_empty());
         outbox.store("a", &payload).unwrap();
         // Still there for an app that starts later.
-        assert_eq!(Outbox::new(dir.path()).waiting(), [payload.clone()]);
+        assert_eq!(
+            Outbox::new(dir.path()).waiting(),
+            std::slice::from_ref(&payload)
+        );
         outbox.remove("another folder");
         assert_eq!(outbox.waiting(), [payload]);
         outbox.remove(&folder);

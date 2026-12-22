@@ -24,7 +24,8 @@ as the open tray menu; messages posted to a thread would not.
 `Bridge` (`bridge.rs`) is the GPUI app's `AppHost`: events go to core's own
 listeners and to UI subscribers (`Bridge::subscribe`), settings stores are
 JSON files in the app data folder (written via a temporary file and rename),
-the database is set once the app has opened it, and `refresh_status_ui`
+the database is set once the app has opened it, `recording_control` leads to the
+recorder process ([arkitektur.md](arkitektur.md#the-recorder-process)), and `refresh_status_ui`
 wakes the tray at once.
 
 ## Nothing typed is seen or stored
@@ -68,7 +69,7 @@ starting or stopping (`watch::tests::recording_changes_reach_the_tray_within_200
 | Diktér | Starts hands-free dictation. Click into the field and press the dictation shortcut once to insert. Disabled while listening (the menu would insert into its own window) and when dictation is off. |
 | Spørg (kommer senere) | Disabled until the assistant exists. |
 | Åbn Tingskriver | Shows the main window. A left click on the icon does the same. |
-| Afslut | Quits the app. |
+| Afslut | Stops and saves a running recording, then quits the app. |
 
 With a tray icon, closing the main window hides the app to the tray.
 
