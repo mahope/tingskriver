@@ -105,6 +105,10 @@ pub(crate) struct SettingsModel {
     pub(crate) crash_dumps: Option<bool>,
     pub(crate) crash_dumps_pending: bool,
     pub(crate) crash_dumps_failed: bool,
+    /// Whether uninstalling deletes the user's data; `None` outside Windows.
+    pub(crate) uninstall_data: Option<bool>,
+    pub(crate) uninstall_data_pending: bool,
+    pub(crate) uninstall_data_failed: bool,
     /// "Notifikationer om start og slut" (Generelt): the Tauri app's
     /// `notifications.json`, read at startup.
     pub(crate) notifications: bool,
@@ -131,6 +135,8 @@ impl SettingsModel {
         SettingsModel {
             recordings_dir: Some(tingskriver_core::audio::get_default_recordings_folder()),
             crash_dumps: cfg!(windows).then(tingskriver_core::crash_dumps::enabled),
+            uninstall_data: cfg!(windows)
+                .then(tingskriver_core::install::user_data::remove_on_uninstall),
             ..Self::with_notifications(notifications_enabled())
         }
     }
@@ -622,7 +628,8 @@ impl Shell {
     }
 
     /// Placering af data: recordings folder, log folder, crash dumps
-    /// (Windows) and, as GPUI extras, the data folder and database state.
+    /// (Windows) and, as GPUI extras, the data folder, database state and
+    /// whether uninstalling deletes the data (Windows).
     fn storage(&self, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.read(cx);
         let recordings = model.settings.recordings_dir.clone();
@@ -720,18 +727,44 @@ impl Shell {
                 )));
             }
         }
-        body.child(
-            div()
-                .mt(space::XL)
-                .child(muted(strings::STORAGE_FOOTER, cx)),
-        )
-        .child(
-            div()
-                .mt(space::SM)
-                .child(muted(&strings::data_dir(&data_dir), cx)),
-        )
-        .child(muted(&strings::database(database), cx))
-        .into_any_element()
+        body = body
+            .child(
+                div()
+                    .mt(space::XL)
+                    .child(muted(strings::STORAGE_FOOTER, cx)),
+            )
+            .child(
+                div()
+                    .mt(space::SM)
+                    .child(muted(&strings::data_dir(&data_dir), cx)),
+            )
+            .child(muted(&strings::database(database), cx));
+        if let Some(remove) = model.settings.uninstall_data {
+            let switch_model = self.model.clone();
+            body = body.child(
+                div().mt(space::XL).child(switch_row(
+                    "uninstall-data",
+                    strings::UNINSTALL_DATA,
+                    Some(strings::UNINSTALL_DATA_HINT),
+                    controls::switch("uninstall-data-switch")
+                        .checked(remove)
+                        .disabled(model.settings.uninstall_data_pending)
+                        .accessibility_label(strings::UNINSTALL_DATA)
+                        .on_click(move |value, _, cx| {
+                            set_uninstall_data(switch_model.clone(), *value, cx)
+                        }),
+                    cx,
+                )),
+            );
+            if model.settings.uninstall_data_failed {
+                body = body.child(div().mt(space::SM).child(alert(
+                    "uninstall-data-error",
+                    strings::UNINSTALL_DATA_FAILED,
+                    cx,
+                )));
+            }
+        }
+        body.into_any_element()
     }
 
     fn mcp_settings(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1272,6 +1305,38 @@ fn set_crash_dumps(model: Entity<AppModel>, enabled: bool, cx: &mut App) {
             m.settings.crash_dumps_failed = !saved;
             if saved {
                 m.settings.crash_dumps = Some(enabled);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Save whether uninstalling deletes the user's data; the uninstall hook
+/// reads it. A failed save leaves the switch as it was.
+fn set_uninstall_data(model: Entity<AppModel>, remove: bool, cx: &mut App) {
+    let runtime = model.update(cx, |m, cx| {
+        m.settings.uninstall_data_pending = true;
+        m.settings.uninstall_data_failed = false;
+        cx.notify();
+        m.runtime.clone()
+    });
+    let task = runtime.spawn_blocking(move || {
+        tingskriver_core::install::user_data::save_remove_on_uninstall(remove)
+    });
+    cx.spawn(async move |cx| {
+        let result = match task.await {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = &result {
+            log::warn!("The uninstall choice could not be saved: {error}");
+        }
+        model.update(cx, |m, cx| {
+            m.settings.uninstall_data_pending = false;
+            m.settings.uninstall_data_failed = result.is_err();
+            if result.is_ok() {
+                m.settings.uninstall_data = Some(remove);
             }
             cx.notify();
         });

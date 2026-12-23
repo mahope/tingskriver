@@ -152,6 +152,9 @@ catalogue! {
     CRASH_DUMPS = "Gem nedbrudsfiler";
     CRASH_DUMPS_HINT = "Går Tingskriver ned, gemmer Windows en lille fil i mappen dumps ved siden af loggen. Den bliver på din computer, indtil du selv sender den.";
     CRASH_DUMPS_FAILED = "Indstillingen kunne ikke gemmes. Prøv igen.";
+    UNINSTALL_DATA = "Slet data ved afinstallation";
+    UNINSTALL_DATA_HINT = "Afinstallerer du Tingskriver, slettes databasen med dine møder, indstillinger, modeller, logfiler og gemte nøgler. Mappen med mødeoptagelser bliver liggende. Er kontakten slået fra, bliver det hele liggende.";
+    UNINSTALL_DATA_FAILED = "Valget kunne ikke gemmes. Prøv igen.";
     DELIVERY_TITLE = "Aflevering af referat";
     DELIVERY_HELP = "Opret et mål, og godkend referatet på mødesiden før aflevering. Mappe og SSH får transskript, referat, noter og en metadatafil. Kanal-webhooks får et afkortet referat.";
     DELIVERY_LOAD_FAILED = "Afleveringsindstillingerne kunne ikke læses. Prøv at opdatere.";

@@ -37,7 +37,7 @@ Structured meeting reports send the transcript and your own notes, including not
 
 Meetings, transcripts, summaries and settings are in a local database and audio files in the app's data folder. They are ordinary files protected by your Windows account's file permissions; Tingskriver does not encrypt them itself. API keys and webhook addresses are stored in Windows Credential Manager; SSH private keys stay in your own key files.
 
-You can delete a meeting in the app, which removes it from the database. When you uninstall, you can choose to delete the data folder and the log folder as well. If the database cannot be opened at startup, a copy is placed in `backups` in the data folder before the error is shown; nothing is deleted.
+You can delete a meeting in the app, which removes it from the database. Uninstalling keeps your data unless you have turned on "Slet data ved afinstallation" under Indstillinger > Generelt; then the data folder, the log folder and the keys in Windows Credential Manager are deleted as well. The recordings folder in your Music folder is not deleted. If the database cannot be opened at startup, a copy is placed in `backups` in the data folder before the error is shown; nothing is deleted.
 
 ## Logs and crash dumps
 
