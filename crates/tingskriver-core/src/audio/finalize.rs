@@ -790,6 +790,69 @@ pub fn finalize_raw_tracks(meeting_folder: &Path, ffmpeg: Option<&Path>) -> Fina
     finalize_tracks(meeting_folder, ffmpeg, false)
 }
 
+/// [`finalize_raw_tracks`] for a recording that has just been handed to this
+/// app. After a restart the startup pass may be encoding the same folder, or
+/// have finished it: wait for it and report its result.
+pub fn finalize_after_stop(meeting_folder: &Path, ffmpeg: Option<&Path>) -> FinalizeOutcome {
+    loop {
+        while in_progress(meeting_folder) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        if let Some(outcome) = finished_outcome(meeting_folder) {
+            return outcome;
+        }
+        let outcome = finalize_raw_tracks(meeting_folder, ffmpeg);
+        // The startup pass claimed the folder between the check and the call.
+        if outcome.status == AudioSaveStatus::Failed && in_progress(meeting_folder) {
+            continue;
+        }
+        return outcome;
+    }
+}
+
+#[allow(clippy::disallowed_methods)] // Synchronous disk worker.
+fn in_progress(folder: &Path) -> bool {
+    let Ok(folder) = folder.canonicalize() else {
+        return false;
+    };
+    IN_PROGRESS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|set| set.contains(&folder))
+}
+
+/// The final audio exists: the raw tracks are deleted after an `ok`, and
+/// marked after a partial result.
+#[allow(clippy::disallowed_methods)] // Synchronous disk worker.
+fn finished_outcome(folder: &Path) -> Option<FinalizeOutcome> {
+    let mixed = folder.join(MIXED_FILE);
+    if !mixed.is_file() {
+        return None;
+    }
+    let raw = folder.join(RAW_DIR);
+    if has_raw_tracks(&raw) {
+        let text = std::fs::read_to_string(raw.join(VERIFIED_MARKER)).ok()?;
+        return serde_json::from_str::<FinalizeOutcome>(&text)
+            .ok()
+            .filter(|outcome| outcome.status != AudioSaveStatus::Failed);
+    }
+    Some(FinalizeOutcome {
+        status: AudioSaveStatus::Ok,
+        message: "Lyden er gemt.".to_string(),
+        audio_file: Some(mixed.clone()),
+        track_files: [TrackKind::Microphone, TrackKind::System]
+            .map(|kind| folder.join(track_file_name(kind)))
+            .into_iter()
+            .filter(|file| file.is_file())
+            .collect(),
+        duration_seconds: decoded_duration_seconds(&mixed).unwrap_or(0.0),
+        segment_count: 0,
+        raw_kept: false,
+        problems: Vec::new(),
+    })
+}
+
 /// Recovery keeps its inputs until the meeting has been saved to the database.
 pub fn recover_raw_tracks(meeting_folder: &Path, ffmpeg: Option<&Path>) -> FinalizeOutcome {
     finalize_tracks(meeting_folder, ffmpeg, true)
@@ -1268,6 +1331,32 @@ mod tests {
         let guard = FolderGuard::acquire(dir.path()).unwrap();
         assert!(is_finalizing());
         drop(guard);
+    }
+
+    /// After a restart the startup pass and the hand-over of the recording
+    /// both want to encode the folder: one does, and both report its result.
+    #[test]
+    fn a_handed_over_recording_waits_for_the_startup_pass() {
+        let ffmpeg = ffmpeg().expect("ffmpeg");
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), 2);
+        let claimed = FolderGuard::acquire(dir.path()).unwrap();
+        let waiting = {
+            let (folder, ffmpeg) = (dir.path().to_path_buf(), ffmpeg.clone());
+            std::thread::spawn(move || finalize_after_stop(&folder, Some(&ffmpeg)))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!waiting.is_finished());
+        drop(claimed);
+        assert_eq!(waiting.join().unwrap().status, AudioSaveStatus::Ok);
+        assert!(!dir.path().join(RAW_DIR).exists());
+
+        // Encoded and tidied up already: the same answer, not a failure.
+        let again = finalize_after_stop(dir.path(), Some(&ffmpeg));
+        assert_eq!(again.status, AudioSaveStatus::Ok);
+        assert_eq!(again.audio_file, Some(dir.path().join(MIXED_FILE)));
+        assert_eq!(again.track_files.len(), 2);
+        assert!((again.duration_seconds - 2.0).abs() < 0.2);
     }
 
     #[test]

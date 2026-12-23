@@ -6,6 +6,7 @@ Det, der ikke må vente på GPUI's event loop: diktérhook, globale genveje, tra
 
 - Host-tråden med egen Win32-meddelelsesløkke: tray-ikon og menu, `RegisterHotKey`-genveje (`win.rs`, `hotkeys.rs`).
 - `Bridge` (`bridge.rs`): GPUI-appens implementering af `AppHost`.
+- Programmet `tingskriver-recorder` (`src/bin`): starter cores optagerproces og giver den Windows' dvale- og logafbeskeder.
 - Status til tray (`status.rs`) og lyttere på genvejsændringer (`watch.rs`).
 
 ## Ejer ikke

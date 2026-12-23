@@ -565,7 +565,7 @@ impl Shell {
 
         let quit = controls::button("quit", Variant::Outline)
             .label(strings::QUIT)
-            .on_click(|_, _, cx| cx.quit());
+            .on_click(|_, _, cx| crate::ui::quit(cx));
 
         v_flex()
             .w_full()

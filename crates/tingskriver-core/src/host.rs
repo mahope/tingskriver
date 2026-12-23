@@ -7,6 +7,7 @@
 //! app will implement it on top of its own event channel.
 
 use crate::database::manager::DatabaseManager;
+use crate::recorder_process::RecordingControl;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -39,11 +40,24 @@ pub trait AppHost: Send + Sync + 'static {
     fn read_setting(&self, store: &str, key: &str) -> Result<Option<serde_json::Value>, String>;
 
     /// Write `key` in the settings file `store` and persist it to disk.
-    fn write_setting(&self, store: &str, key: &str, value: serde_json::Value) -> Result<(), String>;
+    fn write_setting(&self, store: &str, key: &str, value: serde_json::Value)
+        -> Result<(), String>;
 
     /// Recording or model availability changed: refresh status UI such as
     /// the tray menu.
     fn refresh_status_ui(&self) {}
+
+    /// The recorder process this app records with. `None`: core records in
+    /// this process.
+    fn recording_control(&self) -> Option<Arc<RecordingControl>> {
+        None
+    }
+
+    /// Core encodes a stopped recording in this process. The recorder process
+    /// says no: the app encodes after it.
+    fn encodes_recordings(&self) -> bool {
+        true
+    }
 }
 
 /// Shared handle to the application host.
@@ -80,7 +94,10 @@ mod tests {
 
     impl AppHost for Recorder {
         fn emit_json(&self, event: &str, payload_json: &str) -> Result<(), String> {
-            self.0.lock().unwrap().push((event.to_string(), payload_json.to_string()));
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.to_string(), payload_json.to_string()));
             Ok(())
         }
 
@@ -98,11 +115,20 @@ mod tests {
 
         fn unlisten(&self, _id: ListenerId) {}
 
-        fn read_setting(&self, _store: &str, _key: &str) -> Result<Option<serde_json::Value>, String> {
+        fn read_setting(
+            &self,
+            _store: &str,
+            _key: &str,
+        ) -> Result<Option<serde_json::Value>, String> {
             Ok(None)
         }
 
-        fn write_setting(&self, _store: &str, _key: &str, _value: serde_json::Value) -> Result<(), String> {
+        fn write_setting(
+            &self,
+            _store: &str,
+            _key: &str,
+            _value: serde_json::Value,
+        ) -> Result<(), String> {
             Ok(())
         }
     }
@@ -117,12 +143,26 @@ mod tests {
     fn emit_serializes_payload_like_tauri_did() {
         let recorder = Arc::new(Recorder::default());
         let handle: HostHandle = recorder.clone();
-        handle.emit("audio-levels", Level { name: "mic", rms: 0.1 }).unwrap();
+        handle
+            .emit(
+                "audio-levels",
+                Level {
+                    name: "mic",
+                    rms: 0.1,
+                },
+            )
+            .unwrap();
         handle.emit("done", ()).unwrap();
         let events = recorder.0.lock().unwrap();
         // Field order and f32 text as serde_json::to_string writes them (what
         // tauri::Emitter::emit sent), not via serde_json::Value.
-        assert_eq!(events[0], ("audio-levels".to_string(), r#"{"name":"mic","rms":0.1}"#.to_string()));
+        assert_eq!(
+            events[0],
+            (
+                "audio-levels".to_string(),
+                r#"{"name":"mic","rms":0.1}"#.to_string()
+            )
+        );
         assert_eq!(events[1], ("done".to_string(), "null".to_string()));
     }
 }

@@ -57,6 +57,12 @@ catalogue! {
     UPDATE_READY = "Opdatering klar";
     UPDATE_READY_DETAIL = "Version {value} er hentet";
     UPDATE_AT_RESTART = "Opdateringen installeres automatisk, næste gang Tingskriver starter.";
+    UPDATE_INSTALL = "Installér og genstart";
+    UPDATE_INSTALLING = "Installerer opdateringen …";
+    UPDATE_INSTALLING_RECORDING = "Opdateringen installeres, optagelsen fortsætter";
+    UPDATE_RECORDING_CONTINUES = "Optagelsen fortsætter, mens opdateringen installeres.";
+    UPDATE_WAITS_FOR_RECORDING = "Opdateringen kan installeres, når optagelsen er gemt og transskriberet.";
+    UPDATE_INSTALL_FAILED = "Opdateringen kunne ikke installeres nu. Tingskriver prøver igen, næste gang det starter.";
     UPDATE_DOWNLOADING = "Henter opdatering";
     UPDATE_DOWNLOADING_DETAIL = "Henter den nyeste version…";
     UPDATE_FAILED = "Opdatering mislykkedes";
@@ -507,6 +513,7 @@ catalogue! {
     RECORDING_SAVE_FAILED = "Mødet kunne ikke gemmes";
     RECORDING_TRANSCRIBE_FAILED = "Mødet er gemt, men lyden kunne ikke transskriberes";
     RECORDING_DEFAULT_TITLE = "Møde {date} {time}";
+    RECORDING_RECORDER_LOST = "Optagelsen stoppede uventet. Lyden indtil da er gemt og kan gendannes.";
     RECORDING_STOPPED_BY_ERROR = "Optagelsen stoppede på grund af en fejl i lydenheden. Lyden indtil da er gemt.";
     // No transcript is made while recording (the audio is saved first), so
     // the empty transcript says what happens instead of "Lytter efter tale".

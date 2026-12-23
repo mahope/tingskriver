@@ -342,7 +342,7 @@ jobs:
 
       - name: Build tingskriver-app (release)
         shell: bash
-        run: .github/scripts/annotate-errors.sh cargo build --release --locked -p tingskriver-app -p tingskriver-core -p tingskriver-mcp --bin tingskriver-app --bin tingskriver-stt --bin tingskriver-mcp
+        run: .github/scripts/annotate-errors.sh cargo build --release --locked -p tingskriver-app -p tingskriver-core -p tingskriver-host -p tingskriver-mcp --bin tingskriver-app --bin tingskriver-recorder --bin tingskriver-stt --bin tingskriver-mcp
 
       # Same pinned runtime and archive checksum as the Tauri bundler.
       - name: Stage ONNX Runtime for the isolated speech worker
@@ -362,6 +362,7 @@ jobs:
           name: tingskriver-app-windows-x64
           path: |
             target/release/tingskriver-app.exe
+            target/release/tingskriver-recorder.exe
             target/release/tingskriver-stt.exe
             target/release/tingskriver-mcp.exe
             target/release/onnxruntime.dll

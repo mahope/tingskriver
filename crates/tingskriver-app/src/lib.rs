@@ -343,7 +343,7 @@ pub fn run() {
                                 log::info!("Ask from the tray or a shortcut: opening the window");
                                 cx.update(ui::show_main_window);
                             }
-                            Request::Quit => cx.update(|cx| cx.quit()),
+                            Request::Quit => cx.update(ui::quit),
                         }
                     }
                 })
@@ -361,6 +361,10 @@ pub fn run() {
             ui::load_database(cx);
             ui::load_interrupted(cx);
         });
+    // An update restarts the app around the recording; quitting ends it.
+    if let Some(host) = host.as_ref().filter(|_| !update::is_installing()) {
+        host.stop_recording_before_quit();
+    }
     // Remove the tray icon, the shortcuts and the hook before the runtime goes.
     drop(host);
     drop(runtime);

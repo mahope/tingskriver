@@ -131,7 +131,7 @@ fn now_ms() -> i64 {
 pub fn init(app: HostHandle, overlay: Arc<dyn Overlay>) {
     // Runs also if dictation fails to start, since meetings rely on it to
     // unload idle models.
-    super::warm::start();
+    super::warm::start(app.clone());
     crate::runtime::spawn(async move {
         if let Err(e) = init_inner(app, overlay).await {
             log::error!("Dictation could not start: {e}");

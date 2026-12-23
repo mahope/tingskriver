@@ -377,6 +377,42 @@ threaded queue draining and slow storage are covered by the recording-writer
 tests. This isolates the commit budget from CI thread scheduling and queued
 audio, rather than assuming a successful channel send has reached disk.
 
+## The recorder process
+
+In the GPUI app a meeting is recorded by `tingskriver-recorder`, a program
+without a window, so an update, a restart or a crash of the app does not touch
+the recording (issue #292). The code is `tingskriver_core::recorder_process`;
+the program is in `crates/tingskriver-host/src/bin`.
+
+- **One process per recording.** The app starts it from a copy outside the
+  installed folder (`launch`). A newer version takes over from the next
+  recording. A lock file in `<app data>/recorder` keeps it to one at a time.
+- **The channel** is a named pipe with an access list for the user's account
+  (Windows) or a socket in a folder with mode 0700. `active.json` says where.
+  Audio never passes through it, and titles and payloads are not logged.
+- **The protocol** is versioned (`protocol`). After an update the new app talks
+  to the old recorder, so messages are only ever added to; a test pins the text
+  of version 1.
+- **Events and state.** The recorder sends core's events and, ten times a
+  second, a snapshot; the app emits them on its own `AppHost`. The button, the
+  tray, MCP and the command line go through `recorder_process::control`.
+  An app that falls behind is disconnected, so it notices and connects again.
+- **Reattach.** At startup the app connects to a running recorder and emits
+  `recording-attached`. The screen shows the recording again without announcing
+  it as new.
+- **The end.** The recorder writes the `recording-stopped` payload to
+  `recorder/finished/` before it sends it. The app encodes the audio, saves the
+  meeting and then removes the file, so a recording that ends while no app runs
+  becomes a meeting at the next start.
+- **Without the app** the recording goes on for at most two hours and is then
+  stopped and saved; a stop that fails is tried again. "Afslut" stops and saves it first. Sleep and logoff are
+  handled in the recorder.
+- **If the recorder dies**, the raw tracks are offered for recovery as after any
+  crash. If it cannot be started, core records in the app as before, and the
+  update waits until that recording is saved.
+
+The Tauri app and macOS record in the app's own process.
+
 ## AI providers: one model, a chain per function
 
 `tingskriver_core::providers` is the one place that knows which AI services

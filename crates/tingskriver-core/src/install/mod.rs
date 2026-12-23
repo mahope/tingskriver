@@ -96,6 +96,9 @@ pub fn before_uninstall() -> Vec<String> {
     if let Err(e) = protocol::unregister() {
         report.push(format!("could not remove URL protocol: {e}"));
     }
+    if let Err(e) = crate::recorder_process::launch::remove_copies() {
+        report.push(format!("could not remove the recorder's copies: {e}"));
+    }
     report.extend(user_data::remove_if_requested());
     report
 }

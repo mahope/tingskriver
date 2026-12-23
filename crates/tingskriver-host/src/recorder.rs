@@ -4,9 +4,10 @@
 //! The state comes from core, never from what this side asked for: a
 //! snapshot when the recorder starts (`recording_snapshot`), core's events,
 //! and a snapshot five times a second while a recording runs (time, levels,
-//! devices). A recording started from the tray, a shortcut, MCP or a later
-//! out-of-process recorder (#292) therefore shows the same way as one started
-//! with the button, and an app that opens while a recording runs finds it.
+//! devices). A recording started from the tray, a shortcut or MCP therefore
+//! shows the same way as one started with the button. The recording itself
+//! runs in a process of its own (`tingskriver_core::recorder_process`, #292),
+//! so an app that opens while it runs, after an update or a crash, finds it.
 //!
 //! After `recording-stopped` the meeting is saved, the final audio awaited
 //! (`recording-audio-finalized`) and the saved audio transcribed, as the Tauri
@@ -17,13 +18,16 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
 use tingskriver_core::audio::recording_commands::RecordingSnapshot;
+use tingskriver_core::database::manager::DatabaseManager;
 use tingskriver_core::host::HostHandle;
+use tingskriver_core::recorder_process::client::{ATTACHED_EVENT, LOST_REASON};
+use tingskriver_core::recorder_process::control;
 use tingskriver_core::strings;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch, Notify};
@@ -44,6 +48,10 @@ const IDLE_TICKS: u32 = 5;
 const STALE_TICKS: u32 = 10;
 /// Finished encodes kept for a stop that has not asked for its folder yet.
 const FINALIZED_KEPT: usize = 20;
+/// How long quitting waits for a recording to be saved.
+const QUIT_WAIT: Duration = Duration::from_secs(10);
+/// How long a finished recording waits for the database to open.
+const DATABASE_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -132,6 +140,20 @@ pub struct RecorderState {
     /// The audio is not being saved ("Lyden gemmes ikke: disken er fuld").
     pub storage_error: Option<String>,
     pub start_error: Option<StartError>,
+    /// The recording already ran when this app started: it is shown again,
+    /// not announced as new.
+    pub reattached: bool,
+}
+
+/// Whether a downloaded update can be installed now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateMoment {
+    /// Nothing records and nothing is being saved.
+    Free,
+    /// The recording runs in its own process and goes on.
+    RecordingContinues,
+    /// The restart would cut off work in this process.
+    Wait,
 }
 
 /// A one-off message for the user or the UI.
@@ -171,11 +193,22 @@ pub trait RecorderCore: Send + Sync + 'static {
     fn pause(&self, app: HostHandle) -> CoreFuture<()>;
     fn resume(&self, app: HostHandle) -> CoreFuture<()>;
     fn stop(&self, app: HostHandle) -> CoreFuture<()>;
-    fn snapshot(&self) -> RecordingSnapshot;
+    fn snapshot(&self, app: &HostHandle) -> RecordingSnapshot;
     /// Save a stopped recording as a meeting and return its id.
     fn save_meeting(&self, app: HostHandle, title: String, folder: String) -> CoreFuture<String>;
     /// Transcribe a meeting's saved audio; returns when it is done.
     fn transcribe(&self, app: HostHandle, meeting_id: String, folder: String) -> CoreFuture<()>;
+}
+
+/// `working`: a stopped recording is being saved or transcribed, perhaps
+/// behind a newer recording that has the screen.
+fn update_moment(phase: Phase, in_own_process: bool, working: bool) -> UpdateMoment {
+    match phase {
+        _ if working => UpdateMoment::Wait,
+        Phase::Idle => UpdateMoment::Free,
+        Phase::Recording | Phase::Paused if in_own_process => UpdateMoment::RecordingContinues,
+        _ => UpdateMoment::Wait,
+    }
 }
 
 /// What an event asks of the recorder besides the new state.
@@ -234,16 +267,20 @@ fn apply_event(state: &mut RecorderState, name: &str, payload: &Value) -> Vec<Ef
             state.levels = [0.0; 3];
         }
         "recording-stopped" => {
+            state.reattached = false;
             state.levels = [0.0; 3];
             state.notice = None;
             state.storage_error = None;
             // An audio error stopped it (a sleep or logoff stop has its own
             // card, `recording-interrupted`).
-            if text(payload, "reason").is_some() && text(payload, "ended_by").is_none() {
-                effects.push(Effect::Notice(Notice::error(
-                    strings::RECORDING_STOPPED_BY_ERROR,
-                    None,
-                )));
+            let reason = text(payload, "reason");
+            if reason.is_some() && text(payload, "ended_by").is_none() {
+                let title = if reason.as_deref() == Some(LOST_REASON) {
+                    strings::RECORDING_RECORDER_LOST
+                } else {
+                    strings::RECORDING_STOPPED_BY_ERROR
+                };
+                effects.push(Effect::Notice(Notice::error(title, None)));
             }
             let status = text(payload, "audio_status");
             let saved = matches!(status.as_deref(), Some("ok" | "delvis"));
@@ -444,6 +481,24 @@ impl Finalized {
     }
 }
 
+/// Counts as work in this process until dropped ([`Recorder::update_moment`]).
+struct Work(Arc<Recorder>);
+
+impl Work {
+    fn begin(recorder: &Arc<Recorder>) -> Work {
+        recorder.working.fetch_add(1, Ordering::SeqCst);
+        Work(recorder.clone())
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.0.working.fetch_sub(1, Ordering::SeqCst);
+        // Wake the UI: the update button may be free now.
+        self.0.state.send_modify(|_| {});
+    }
+}
+
 pub struct Recorder {
     app: HostHandle,
     core: Arc<dyn RecorderCore>,
@@ -455,6 +510,8 @@ pub struct Recorder {
     /// The newest stop being saved and transcribed; an older one that ends
     /// later leaves the state alone.
     finishing: AtomicU64,
+    /// Recordings being saved or transcribed now, also in the background.
+    working: AtomicUsize,
     /// A pause or resume call has not answered yet.
     pausing: AtomicBool,
 }
@@ -469,7 +526,7 @@ impl Recorder {
         events: mpsc::UnboundedReceiver<Event>,
     ) -> (Arc<Recorder>, JoinHandle<()>) {
         let mut state = RecorderState::default();
-        apply_snapshot(&mut state, &core.snapshot());
+        apply_snapshot(&mut state, &core.snapshot(&app));
         let (notices, notice_receiver) = mpsc::unbounded_channel();
         let recorder = Arc::new(Recorder {
             app,
@@ -480,6 +537,7 @@ impl Recorder {
             notice_receiver: Mutex::new(Some(notice_receiver)),
             finalized: Finalized::default(),
             finishing: AtomicU64::new(0),
+            working: AtomicUsize::new(0),
             pausing: AtomicBool::new(false),
         });
         let task = runtime.spawn(recorder.clone().follow(events));
@@ -499,6 +557,21 @@ impl Recorder {
     /// recording (devices, start reminder).
     pub fn host(&self) -> HostHandle {
         self.app.clone()
+    }
+
+    /// May a downloaded update restart the app now?
+    pub fn update_moment(&self) -> UpdateMoment {
+        let in_own_process = self
+            .app
+            .recording_control()
+            .is_some_and(|control| control.remote().is_recording());
+        self.update_moment_with(in_own_process)
+    }
+
+    fn update_moment_with(&self, in_own_process: bool) -> UpdateMoment {
+        let phase = self.state.borrow().phase;
+        let working = self.working.load(Ordering::SeqCst) > 0;
+        update_moment(phase, in_own_process, working)
     }
 
     /// The messages for the user. There is one reader: the first caller.
@@ -537,7 +610,7 @@ impl Recorder {
             let result = this.core.start(this.app.clone(), title).await;
             match result {
                 Ok(()) => {
-                    let snapshot = this.core.snapshot();
+                    let snapshot = this.core.snapshot(&this.app);
                     this.state.send_modify(|state| {
                         apply_snapshot(state, &snapshot);
                     });
@@ -546,7 +619,7 @@ impl Recorder {
                 // is live, so the screen follows it (unless it has ended
                 // already).
                 Err(error) if error.contains("already in progress") => {
-                    let snapshot = this.core.snapshot();
+                    let snapshot = this.core.snapshot(&this.app);
                     this.state.send_modify(|state| {
                         apply_snapshot(state, &snapshot);
                         if state.phase == Phase::Starting && !snapshot.is_recording {
@@ -621,7 +694,7 @@ impl Recorder {
                     Some(strings::RECORDING_STOP_FAILED_HELP.to_string()),
                 ));
                 // Core decides what runs now.
-                let snapshot = this.core.snapshot();
+                let snapshot = this.core.snapshot(&this.app);
                 this.state.send_modify(|state| {
                     if state.phase == Phase::Stopping && snapshot.is_recording {
                         state.phase = if snapshot.is_paused {
@@ -634,6 +707,30 @@ impl Recorder {
                 });
             }
         });
+    }
+
+    /// The user quits: end a recording that would go on in the recorder
+    /// process with no window to show it. The meeting is saved at the next
+    /// start. Not for an update, which restarts the app around the recording.
+    /// Gives up after [`QUIT_WAIT`].
+    pub async fn stop_before_quit(&self) {
+        let Some(control) = self.app.recording_control() else {
+            return;
+        };
+        let stopping = async {
+            while self.state.borrow().phase == Phase::Starting {
+                tokio::time::sleep(TICK).await;
+            }
+            if control.remote().is_recording() {
+                log::info!("Quitting: stopping the recording first");
+                if let Err(error) = self.core.stop(self.app.clone()).await {
+                    log::error!("Quitting: the recording could not be stopped: {error}");
+                }
+            }
+        };
+        if tokio::time::timeout(QUIT_WAIT, stopping).await.is_err() {
+            log::error!("Quitting: the recording did not stop in time");
+        }
     }
 
     /// Close the start error under the pill.
@@ -652,7 +749,9 @@ impl Recorder {
     /// recording); a failure is reported as a notice.
     pub fn transcribe_in_background(self: &Arc<Self>, meeting_id: String, folder: String) {
         let this = self.clone();
+        let work = Work::begin(self);
         self.runtime.spawn(async move {
+            let _work = work;
             if let Err(error) = this
                 .core
                 .transcribe(this.app.clone(), meeting_id, folder)
@@ -690,7 +789,7 @@ impl Recorder {
                         }
                     }
                     idle = 0;
-                    let snapshot = self.core.snapshot();
+                    let snapshot = self.core.snapshot(&self.app);
                     let mut missed_stop = false;
                     self.state.send_if_modified(|state| {
                         let before = state.clone();
@@ -713,8 +812,14 @@ impl Recorder {
     fn on_event(self: &Arc<Self>, event: &Event) {
         let payload = serde_json::from_str::<Value>(&event.payload_json).unwrap_or(Value::Null);
         let mut effects = Vec::new();
+        // The microphone's story so far follows this event and needs the phase.
+        let attached = (event.name == ATTACHED_EVENT).then(|| self.core.snapshot(&self.app));
         self.state.send_if_modified(|state| {
             let before = state.clone();
+            if let Some(snapshot) = &attached {
+                state.reattached = true;
+                apply_snapshot(state, snapshot);
+            }
             effects = apply_event(state, &event.name, &payload);
             *state != before
         });
@@ -724,8 +829,12 @@ impl Recorder {
                 Effect::Finalized { folder, audio } => self.finalized.insert(folder, audio),
                 Effect::Finish { folder, title } => {
                     let finish = self.finishing.fetch_add(1, Ordering::SeqCst) + 1;
-                    self.runtime
-                        .spawn(self.clone().finish(folder, title, finish));
+                    let work = Work::begin(self);
+                    let finishing = self.clone().finish(folder, title, finish);
+                    self.runtime.spawn(async move {
+                        let _work = work;
+                        finishing.await;
+                    });
                 }
             }
         }
@@ -794,6 +903,18 @@ impl Recorder {
     }
 }
 
+/// The database. A recording that ended while the app was away is handed over
+/// before the database is open.
+async fn open_database(app: &HostHandle) -> Result<DatabaseManager, String> {
+    for _ in 0..DATABASE_WAIT.as_millis() / TICK.as_millis() {
+        if let Some(db) = app.database() {
+            return Ok(db);
+        }
+        tokio::time::sleep(TICK).await;
+    }
+    Err("The database is not open".to_string())
+}
+
 /// [`RecorderCore`] on the real core.
 pub struct CoreRecorder;
 
@@ -801,45 +922,51 @@ impl RecorderCore for CoreRecorder {
     fn start(&self, app: HostHandle, title: String) -> CoreFuture<()> {
         Box::pin(async move {
             // Loads the devices chosen in the settings, as Tauri's start does.
-            tingskriver_core::audio::recording_commands::start_recording_with_meeting_name(
-                app,
-                Some(title),
-            )
-            .await
+            control::start(app, Some(title)).await
         })
     }
 
     fn pause(&self, app: HostHandle) -> CoreFuture<()> {
-        Box::pin(tingskriver_core::audio::recording_commands::pause_recording(app))
+        Box::pin(control::pause(app))
     }
 
     fn resume(&self, app: HostHandle) -> CoreFuture<()> {
-        Box::pin(tingskriver_core::audio::recording_commands::resume_recording(app))
+        Box::pin(control::resume(app))
     }
 
     fn stop(&self, app: HostHandle) -> CoreFuture<()> {
-        Box::pin(async move {
-            use tingskriver_core::audio::recording_commands as rec;
-            let args = rec::RecordingArgs {
-                save_path: String::new(),
-            };
-            rec::stop_recording(app, args).await.map(|_| ())
-        })
+        Box::pin(control::stop(app))
     }
 
-    fn snapshot(&self) -> RecordingSnapshot {
-        tingskriver_core::audio::recording_commands::recording_snapshot()
+    fn snapshot(&self, app: &HostHandle) -> RecordingSnapshot {
+        control::snapshot(app)
     }
 
     fn save_meeting(&self, app: HostHandle, title: String, folder: String) -> CoreFuture<String> {
         Box::pin(async move {
+            use tingskriver_core::database::repositories::meeting::MeetingsRepository;
             use tingskriver_core::database::repositories::transcript::TranscriptsRepository;
-            let db = app
-                .database()
-                .ok_or_else(|| "The database is not open".to_string())?;
-            TranscriptsRepository::save_transcript(db.pool(), &title, &[], Some(folder))
+            let db = open_database(&app).await?;
+            // An app that was replaced right after saving did not get to tick
+            // the recording off.
+            let saved = MeetingsRepository::id_for_folder(db.pool(), &folder)
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            let id = match saved {
+                Some(id) => id,
+                None => TranscriptsRepository::save_transcript(
+                    db.pool(),
+                    &title,
+                    &[],
+                    Some(folder.clone()),
+                )
+                .await
+                .map_err(|e| e.to_string())?,
+            };
+            if let Some(control) = app.recording_control() {
+                control.remote().meeting_saved(folder).await;
+            }
+            Ok(id)
         })
     }
 

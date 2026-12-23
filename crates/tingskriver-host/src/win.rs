@@ -230,6 +230,28 @@ impl PowerWindow {
     }
 }
 
+/// A thread with only the power window, until the process ends.
+pub(crate) fn watch_power(sink: PowerSink) {
+    let spawned = std::thread::Builder::new()
+        .name("tingskriver-power".into())
+        .spawn(move || {
+            let Some(_window) = PowerWindow::create(sink) else {
+                return;
+            };
+            // SAFETY: a standard message loop for this thread's window.
+            unsafe {
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        log::error!("power: the thread for sleep and logoff could not start: {e}");
+    }
+}
+
 impl Drop for PowerWindow {
     fn drop(&mut self) {
         // SAFETY: undoing what `create` did, on the same thread.

@@ -82,6 +82,7 @@ pub mod playback;
 pub mod privacy;
 pub mod proposals;
 pub mod providers;
+pub mod recorder_process;
 pub mod recover;
 pub mod runtime;
 pub mod settings_transfer;

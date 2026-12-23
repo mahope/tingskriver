@@ -10,6 +10,7 @@ use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use super::logic::residency::{self, Decision, Policy, Snapshot};
+use crate::host::HostHandle;
 
 /// How often loaded models are checked.
 const CHECK_EVERY: Duration = Duration::from_secs(30);
@@ -40,15 +41,15 @@ fn policy() -> Policy {
 }
 
 /// Start the background check. Safe to call more than once.
-pub fn start() {
+pub fn start(app: HostHandle) {
     if STARTED.set(()).is_err() {
         return;
     }
-    crate::runtime::spawn(async {
+    crate::runtime::spawn(async move {
         let mut interval = tokio::time::interval(CHECK_EVERY);
         loop {
             interval.tick().await;
-            check_once().await;
+            check_once(&app).await;
         }
     });
 }
@@ -92,12 +93,12 @@ fn mb(value: Option<u64>) -> String {
         .unwrap_or_else(|| "?".to_string())
 }
 
-async fn check_once() {
+async fn check_once(app: &HostHandle) {
     // Same lock as recording start/stop and batch unloads, so a model is
     // never unloaded while one of them is loading it.
     let _lifecycle = crate::audio::common::acquire_engine_lifecycle_lock().await;
     let policy = policy();
-    let recording = crate::audio::recording_commands::is_recording().await;
+    let recording = crate::recorder_process::control::state(app).0;
     let pressure = memory_pressure();
     let now = Instant::now();
 

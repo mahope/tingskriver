@@ -898,6 +898,11 @@ pub async fn resume_recording(app: HostHandle) -> Result<(), String> {
 
 /// Check if recording is currently paused
 pub async fn is_recording_paused() -> bool {
+    is_paused_now()
+}
+
+/// The recording is paused now (not awaiting).
+pub fn is_paused_now() -> bool {
     let manager_guard = RECORDING_MANAGER
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -943,7 +948,11 @@ pub async fn get_recording_state() -> serde_json::Value {
 /// What a UI needs to draw a running recording, read in one go: at startup
 /// (the app may open while a recording runs) and about five times a second
 /// while it runs. Levels are the highest peak since the last call (0 to 1).
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+///
+/// Sent by the recorder process, so fields are only ever added
+/// (`recorder_process::protocol`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RecordingSnapshot {
     pub is_recording: bool,
     /// The stop has begun: the audio is being written to disk.

@@ -21,6 +21,7 @@ Kernen: al logik, ingen UI. Overblik og afhængighedsretning: [docs/arkitektur.m
 - Core afhænger af ingen UI-crate (`tauri*`, `gpui*`, `wry`, `webview2`). CI fejler, hvis `cargo tree --locked -p tingskriver-core -e normal,build --prefix none --target all` indeholder en af dem (kommandoen med grep står i [AGENTS.md](../../AGENTS.md)).
 - Optagelsen afhænger ikke af transskription. Under en optagelse kører hverken VAD, transskriptionsmodel eller ffmpeg; et nedbrud dér kan ikke koste lyd. Stop betyder, at lyden ligger på disken.
 - Fangstens lydcallback allokerer, logger og låser ikke, og den blokerer aldrig: fuld kø giver tabte bidrag, ikke ventetid ([docs/audio-callback.md](../../docs/audio-callback.md)).
+- Optagerprocessens protokol (`recorder_process/protocol.rs`) må kun udvides: en opdateret app skal kunne tale med den optager, den gamle version startede. Kanalen kan kun nås af den aktuelle bruger, og titler og indhold logges ikke.
 - Mute udløser aldrig enhedsskift, og lydindhold afgør aldrig skift ([docs/enheder.md](../../docs/enheder.md)).
 - Rå spor slettes først, når den færdige fil er verificeret (status `ok`).
 - Databasen åbnes uden panik (`DbInitError`), og `-wal`/`-shm`-filer slettes aldrig.
