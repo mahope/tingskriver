@@ -476,12 +476,7 @@ fn title(phase: &Phase, cx: &App) -> impl IntoElement {
         .child(crate::ui::section_title(title))
 }
 
-fn show_dialog(
-    view: Entity<UpdateView>,
-    primary: FocusHandle,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn show_dialog(view: Entity<UpdateView>, primary: FocusHandle, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let title = {
             let phase = &view.read(cx).model.read(cx).update.phase;
