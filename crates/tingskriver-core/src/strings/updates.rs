@@ -149,6 +149,11 @@ pub fn ask_restart(version: &str) -> String {
     fill(ASK_RESTART, version)
 }
 
+/// A label and its value as one phrase, for screen readers.
+pub fn fact(label: &str, value: &str) -> String {
+    format!("{label} {value}")
+}
+
 pub fn downloaded_percent(percent: u8) -> String {
     fill(DOWNLOADED_PERCENT, &percent.to_string())
 }

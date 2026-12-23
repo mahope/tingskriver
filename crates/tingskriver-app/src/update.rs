@@ -28,6 +28,11 @@ use tokio::sync::{mpsc, watch};
 /// Releases and the update feed (`releases.win.json` on each release).
 pub const REPO_URL: &str = "https://github.com/mahope/tingskriver";
 
+/// The release page of `version` (`.github/workflows/app-release.yml` tags).
+pub fn release_url(version: &str) -> String {
+    [REPO_URL, "/releases/tag/app-v", version].concat()
+}
+
 /// `TINGSKRIVER_UPDATE_FEED`: `off`, a folder with Velopack release files
 /// or an `http(s)` URL to such a folder. For tests on a VM without a
 /// GitHub release.

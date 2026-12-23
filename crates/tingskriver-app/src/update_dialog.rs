@@ -218,7 +218,7 @@ impl UpdateView {
             h_flex()
                 .id(label)
                 .role(Role::Label)
-                .aria_value(format!("{label} {value}"))
+                .aria_value(text::fact(label, &value))
                 .justify_between()
                 .child(div().text_color(palette.muted_foreground).child(label))
                 .child(
@@ -245,7 +245,7 @@ impl UpdateView {
         let palette = palette(cx);
         let blocks = notes::blocks(&release.notes);
         if blocks.is_empty() {
-            let url = format!("{}/releases/tag/app-v{}", update::REPO_URL, release.version);
+            let url = update::release_url(&release.version);
             return v_flex()
                 .gap(space::XS)
                 .child(
