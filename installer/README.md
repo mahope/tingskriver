@@ -36,6 +36,8 @@ Velopack starts the app with a hook argument and waits for it to exit (`tingskri
 
 The user makes that choice in the app: Indstillinger, Generelt, "Slet data ved afinstallation" under "Placering af data" (off by default). The uninstaller itself has no dialog. The recordings folder (`Music\tingskriver-recordings`) lies outside the app's folders and is never deleted. Running `Tingskriver-Setup.exe` over an existing installation does not run the uninstall hook, so it deletes nothing.
 
+The data folder also holds the dictations and their audio, and they are deleted with it. The Tauri app uses the same data folder and the same `Tingskriver/*` credentials: if both apps are installed and the switch is on, uninstalling this one also deletes the Tauri app's data.
+
 Leftovers of earlier builds (`tingskriver_core::install::legacy`): before 0.5.0-dev.1 the Tauri app was built as `meetily.exe` in `%LOCALAPPDATA%\Tingskriver`, and the rename left the old exe next to `tingskriver.exe`. The hooks remove
 
 - `meetily.exe` lying next to `tingskriver.exe` in `%LOCALAPPDATA%\Tingskriver` or `%LOCALAPPDATA%\Programs\Tingskriver`,

@@ -1,11 +1,11 @@
 //! What uninstalling does with the user's data.
 //!
-//! By default nothing: meetings, recordings, settings, models, logs and the
-//! API keys in Credential Manager stay, so a reinstall picks them up. The
-//! user can ask for the data to go (Indstillinger, Generelt); the choice is
-//! a marker file in the data folder, which the uninstall hook reads (the
-//! uninstaller itself has no dialog). The recordings folder lies outside
-//! the app's folders and is never deleted.
+//! By default nothing: meetings, recordings, dictations, settings, models,
+//! logs and the API keys in Credential Manager stay, so a reinstall picks
+//! them up. The user can ask for the data to go (Indstillinger, Generelt);
+//! the choice is a marker file in the data folder, which the uninstall hook
+//! reads (the uninstaller itself has no dialog). The recordings folder lies
+//! outside the app's folders and is never deleted.
 
 use std::path::{Path, PathBuf};
 
