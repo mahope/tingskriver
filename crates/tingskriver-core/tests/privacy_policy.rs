@@ -285,14 +285,10 @@ fn code_after_a_test_module_is_still_scanned() {
 
 #[test]
 fn an_indented_test_module_ends_at_its_own_brace() {
-    let src = r##"mod outer {
+    let src = r#"mod outer {
     #[cfg(test)]
     #[allow(dead_code)]
     pub(crate) mod tests {
-        // An unmatched } in a comment, /* { */ and in literals:
-        const T: &str = "} \" https://string.invalid2.net";
-        const R: &str = r#"}" https://raw.invalid2.net"#;
-        const C: [char; 3] = ['}', '\'', '"'];
         fn f<'a>(x: &'a str) -> &'a str {
             x
         }
@@ -300,8 +296,37 @@ fn an_indented_test_module_ends_at_its_own_brace() {
     }
     const P: &str = "https://after-indented.invalid2.net";
 }
-"##;
+"#;
     assert_eq!(hosts_in(src), ["after-indented.invalid2.net"]);
+}
+
+/// One module per construct, so that one construct cannot hide that another
+/// is read wrongly.
+#[test]
+fn a_brace_in_a_comment_or_literal_does_not_end_a_test_module() {
+    for line in [
+        "// }",
+        "/* } */",
+        "/* } /* } */ } */",
+        r#"const S: &str = "}";"#,
+        r#"const E: &str = "\" }";"#,
+        r##"const R: &str = r#"" } "#;"##,
+        "const C: char = '}';",
+        r"const Q: [char; 2] = ['\'','}'];",
+    ] {
+        let src = format!(
+            "mod outer {{
+    #[cfg(test)]
+    mod tests {{
+        {line}
+        const T: &str = \"https://in-tests.invalid2.net\";
+    }}
+    const P: &str = \"https://after-tests.invalid2.net\";
+}}
+"
+        );
+        assert_eq!(hosts_in(&src), ["after-tests.invalid2.net"], "{line}");
+    }
 }
 
 #[test]
@@ -312,6 +337,11 @@ fn fixture<A, B>(a: [A; 2], b: B) -> String {
     "https://test-fn.invalid2.net".into()
 }
 const P1: &str = "https://after-fn.invalid2.net";
+#[cfg(test)]
+fn arrow<F: Fn(u8) -> u8, B>(f: F, b: B) -> &'static str {
+    "https://test-arrow.invalid2.net"
+}
+const P5: &str = "https://after-arrow.invalid2.net";
 #[cfg(test)]
 use std::{fs, io};
 const P2: &str = "https://after-use.invalid2.net";
@@ -326,6 +356,7 @@ const P4: &str = "https://after-mod-file.invalid2.net";
         hosts_in(src),
         [
             "after-fn.invalid2.net",
+            "after-arrow.invalid2.net",
             "after-use.invalid2.net",
             "after-const.invalid2.net",
             "after-mod-file.invalid2.net"
