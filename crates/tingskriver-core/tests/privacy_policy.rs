@@ -59,30 +59,153 @@ fn is_exempt(host: &str) -> bool {
         || host.ends_with(".eksempel.com")
 }
 
-/// Hosts in string literals of non-test code. Only `#[cfg(test)]` modules
-/// (which end with a `}` in column 0, as rustfmt writes them) are skipped,
-/// so code after a test module is still scanned; comments are skipped too.
+/// `src` with comments, strings and char literals blanked out (same length,
+/// line breaks kept), so brackets can be counted in what is left.
+fn code_only(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut code = bytes.to_vec();
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &src[i..];
+        let len = if rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            block_comment_len(rest)
+        } else if rest.starts_with('"') {
+            string_len(&src[..i], rest)
+        } else if rest.starts_with('\'') {
+            char_literal_len(rest)
+        } else {
+            0
+        };
+        if len == 0 {
+            i += rest.chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        for byte in &mut code[i..i + len] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+        i += len;
+    }
+    String::from_utf8(code).expect("only whole characters are blanked")
+}
+
+/// Rust block comments nest.
+fn block_comment_len(rest: &str) -> usize {
+    let mut depth = 0;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest.as_bytes().get(i..i + 2) {
+            Some(b"/*") => depth += 1,
+            Some(b"*/") => depth -= 1,
+            _ => {
+                i += 1;
+                continue;
+            }
+        }
+        i += 2;
+        if depth == 0 {
+            return i;
+        }
+    }
+    rest.len()
+}
+
+/// Length of the string starting at the quote; `before` tells if it is raw.
+fn string_len(before: &str, rest: &str) -> usize {
+    let prefix = before.trim_end_matches('#');
+    if prefix.ends_with('r') {
+        let end = format!("\"{}", "#".repeat(before.len() - prefix.len()));
+        return rest[1..]
+            .find(&end)
+            .map_or(rest.len(), |at| 1 + at + end.len());
+    }
+    let mut chars = rest.char_indices().skip(1);
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '"' => return at + 1,
+            _ => {}
+        }
+    }
+    rest.len()
+}
+
+/// 0 for a lifetime or loop label.
+fn char_literal_len(rest: &str) -> usize {
+    let mut chars = rest.char_indices().skip(1);
+    let escaped = chars.next().is_some_and(|(_, c)| c == '\\');
+    if escaped {
+        chars.next();
+        return chars.find(|(_, c)| *c == '\'').map_or(0, |(at, _)| at + 1);
+    }
+    match chars.next() {
+        Some((at, '\'')) => at + 1,
+        _ => 0,
+    }
+}
+
+/// Length of the item at the start of `code` (from `code_only`), including
+/// further attributes. It ends at its closing `}`, at a `;` or `,` outside
+/// brackets, or before the bracket that closes the surrounding block. An
+/// unusual item ends too early rather than too late: a false alarm is better
+/// than production code that is not scanned.
+fn item_len(code: &str) -> usize {
+    let mut depth = 0;
+    let mut angles = 0;
+    let mut previous = ' ';
+    for (at, c) in code.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => return at,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                if depth == 0 && c == '}' {
+                    return at + 1;
+                }
+            }
+            ';' if depth == 0 => return at + 1,
+            ',' if depth == 0 && angles == 0 => return at + 1,
+            // A generic list follows a name or `::`; a comparison follows a space.
+            '<' if depth == 0 && (previous.is_alphanumeric() || matches!(previous, '_' | ':')) => {
+                angles += 1
+            }
+            // Not the arrow in `->` or `=>`.
+            '>' if depth == 0 && angles > 0 && !matches!(previous, '-' | '=') => angles -= 1,
+            _ => {}
+        }
+        previous = c;
+    }
+    code.len()
+}
+
+/// `src` without the items marked `#[cfg(test)]`.
+fn without_test_items(src: &str) -> String {
+    const ATTRIBUTE: &str = "#[cfg(test)]";
+    let code = code_only(src);
+    let mut kept = String::new();
+    let mut from = 0;
+    while let Some(at) = code[from..].find(ATTRIBUTE) {
+        let start = from + at;
+        kept.push_str(&src[from..start]);
+        let item = start + ATTRIBUTE.len();
+        from = item + item_len(&code[item..]);
+    }
+    kept.push_str(&src[from..]);
+    kept
+}
+
+/// Hosts in non-test code. Items marked `#[cfg(test)]` and comment lines are
+/// skipped; code after a test item is still scanned.
 fn hosts_in(src: &str) -> Vec<String> {
     let url = Regex::new(r"https?://([A-Za-z0-9][A-Za-z0-9.-]*)").unwrap();
     let mut hosts = Vec::new();
-    let mut lines = src.lines();
-    while let Some(line) = lines.next() {
-        let trimmed = line.trim_start();
-        if trimmed == "#[cfg(test)]" {
-            let mut item = lines.next().unwrap_or("").trim_start();
-            while item.starts_with("#[") {
-                item = lines.next().unwrap_or("").trim_start();
-            }
-            if item.starts_with("mod ") && item.ends_with('{') {
-                for inner in lines.by_ref() {
-                    if inner == "}" {
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-        if trimmed.starts_with("//") {
+    for line in without_test_items(src).lines() {
+        if line.trim_start().starts_with("//") {
             continue;
         }
         for caps in url.captures_iter(line) {
@@ -158,4 +281,93 @@ const B: &str = "http://localhost:1234";"#;
 fn code_after_a_test_module_is_still_scanned() {
     let src = "#[cfg(test)]\nmod tests {\n    const T: &str = \"https://only-in-tests.invalid2.net\";\n}\n\nconst P: &str = \"https://after-tests.invalid2.net\";\n";
     assert_eq!(hosts_in(src), ["after-tests.invalid2.net"]);
+}
+
+#[test]
+fn an_indented_test_module_ends_at_its_own_brace() {
+    let src = r##"mod outer {
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) mod tests {
+        // An unmatched } in a comment, /* { */ and in literals:
+        const T: &str = "} \" https://string.invalid2.net";
+        const R: &str = r#"}" https://raw.invalid2.net"#;
+        const C: [char; 3] = ['}', '\'', '"'];
+        fn f<'a>(x: &'a str) -> &'a str {
+            x
+        }
+        const L: &str = "https://last-in-tests.invalid2.net";
+    }
+    const P: &str = "https://after-indented.invalid2.net";
+}
+"##;
+    assert_eq!(hosts_in(src), ["after-indented.invalid2.net"]);
+}
+
+#[test]
+fn test_only_items_other_than_modules_are_skipped() {
+    let src = r#"#[cfg(test)]
+fn fixture<A, B>(a: [A; 2], b: B) -> String {
+    if true { drop((a, b)); }
+    "https://test-fn.invalid2.net".into()
+}
+const P1: &str = "https://after-fn.invalid2.net";
+#[cfg(test)]
+use std::{fs, io};
+const P2: &str = "https://after-use.invalid2.net";
+#[cfg(test)]
+const T: [&str; 1] = ["https://test-const.invalid2.net"];
+const P3: &str = "https://after-const.invalid2.net";
+#[cfg(test)]
+mod tests;
+const P4: &str = "https://after-mod-file.invalid2.net";
+"#;
+    assert_eq!(
+        hosts_in(src),
+        [
+            "after-fn.invalid2.net",
+            "after-use.invalid2.net",
+            "after-const.invalid2.net",
+            "after-mod-file.invalid2.net"
+        ]
+    );
+}
+
+#[test]
+fn a_test_only_field_does_not_hide_what_follows_it() {
+    let src = r#"fn f() -> S {
+    S {
+        #[cfg(test)]
+        a: "https://test-field.invalid2.net",
+        b: "https://next-field.invalid2.net",
+        #[cfg(test)]
+        small: x < y,
+        d: "https://after-comparison.invalid2.net",
+        #[cfg(test)]
+        c: "https://last-field.invalid2.net"
+    }
+}
+const P: &str = "https://after-struct.invalid2.net";
+"#;
+    assert_eq!(
+        hosts_in(src),
+        [
+            "next-field.invalid2.net",
+            "after-comparison.invalid2.net",
+            "after-struct.invalid2.net"
+        ]
+    );
+}
+
+#[test]
+fn the_attribute_in_a_comment_or_string_hides_nothing() {
+    let src = r##"// #[cfg(test)]
+const A: &str = "https://after-comment.invalid2.net";
+const B: &str = "#[cfg(test)]";
+const C: &str = "https://after-string.invalid2.net";
+"##;
+    assert_eq!(
+        hosts_in(src),
+        ["after-comment.invalid2.net", "after-string.invalid2.net"]
+    );
 }
