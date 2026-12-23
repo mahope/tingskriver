@@ -138,7 +138,14 @@ jobs:
       - name: Pack
         shell: pwsh
         run: |
-          ./installer/pack.ps1 -Version "${{ steps.version.outputs.version }}" -Exe target/release/tingskriver-app.exe -Extra target/release/tingskriver-stt.exe,target/release/tingskriver-mcp.exe,target/release/onnxruntime.dll,target/release/onnxruntime_providers_shared.dll,target/release/onnxruntime-LICENSE.txt
+          # The app shows these in the update dialog (#170): Danish when
+          # written, otherwise the release's own changelog. Unpublished builds
+          # may have neither.
+          $changelog = "docs/changelog/${{ steps.version.outputs.version }}"
+          $notes = @("$changelog.da.md", "$changelog.md") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          $optional = @{}
+          if ($notes) { $optional.ReleaseNotes = $notes }
+          ./installer/pack.ps1 @optional -Version "${{ steps.version.outputs.version }}" -Exe target/release/tingskriver-app.exe -Extra target/release/tingskriver-stt.exe,target/release/tingskriver-mcp.exe,target/release/onnxruntime.dll,target/release/onnxruntime_providers_shared.dll,target/release/onnxruntime-LICENSE.txt
           Get-Content -Raw installer/Releases/upload/releases.win.json
 
       - name: Upload release files

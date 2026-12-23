@@ -60,6 +60,8 @@ pub struct AppModel {
     pub mcp_server: Option<std::path::PathBuf>,
     /// Indstillinger: recordings folder, Udseende and crash dump state.
     pub(crate) settings: crate::pages::settings::SettingsModel,
+    /// Where the updater is, and the user's update choices.
+    pub(crate) update: crate::update_dialog::UpdateModel,
     /// The meeting recorder of the host; `None` without one (no data folder,
     /// screenshot fixtures).
     pub recorder: Option<std::sync::Arc<tingskriver_host::Recorder>>,
@@ -93,6 +95,7 @@ impl AppModel {
         }
         AppModel {
             db: DbState::Loading,
+            update: crate::update_dialog::UpdateModel::load(app_data_dir.as_deref()),
             app_data_dir,
             log_path,
             runtime,
@@ -192,6 +195,7 @@ struct Globals {
 impl Global for Globals {}
 
 pub fn init(model: Entity<AppModel>, cx: &mut App) {
+    controls::bind_keys(cx);
     crate::pages::settings::load_appearance(&model, cx);
     cx.set_global(Globals {
         model,
@@ -421,18 +425,36 @@ pub fn show_about(cx: &mut App) {
     with_shell(cx, |shell, window, cx| shell.open_about(window, cx));
 }
 
-/// "Opdatering klar" for an update the background updater downloaded.
-pub(crate) fn show_update_ready(version: String, cx: &mut App) {
-    let Some(handle) = cx.global::<Globals>().main_window else {
-        return;
-    };
-    let current = model(cx).read(cx).display_version;
-    let _ = handle.update(cx, |_, window, cx| {
-        window.push_notification(
-            crate::about_dialog::ready_notification(version, current),
-            cx,
-        );
+/// "Søg efter opdateringer" or the waiting version, from the tray. The
+/// About dialog shows a check and its result.
+pub fn show_update(cx: &mut App) {
+    with_shell(cx, |shell, window, cx| {
+        if !shell.model.read(cx).update.waiting() {
+            shell.open_about(window, cx);
+        }
+        shell
+            .update
+            .update(cx, |update, cx| update.check(window, cx));
     });
+}
+
+/// Tell about a new or downloaded version. The window is not opened for it:
+/// in the tray, the menu and the tooltip say the same. The question about a
+/// restart is the answer to the user's own "Genstart nu", so it opens it.
+pub(crate) fn show_update_notice(notice: crate::update::Notice, cx: &mut App) {
+    if matches!(notice, crate::update::Notice::AskRestart(_)) {
+        show_main_window(cx);
+    }
+    let shell = cx
+        .global::<Globals>()
+        .shell
+        .as_ref()
+        .and_then(|shell| shell.upgrade());
+    let Some(shell) = shell else { return };
+    let view = shell.read(cx).update.clone();
+    if let Some(notification) = crate::update_dialog::notification(&notice, &view, cx) {
+        notify_main_window(notification, cx);
+    }
 }
 
 /// Show the main window, opening it if needed.
@@ -467,11 +489,28 @@ pub(crate) fn notify_main_window(
     }
 }
 
-/// Close the dialog of the main window, if one is open (the import dialog
-/// when core says the import is done).
+/// [`close_finished_dialog`] in the main window, if it is open (the import
+/// dialog when core says the import is done).
 pub(crate) fn close_main_dialog(cx: &mut App) {
     if let Some(handle) = cx.global::<Globals>().main_window {
-        let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
+        let _ = handle.update(cx, |_, window, cx| close_finished_dialog(window, cx));
+    }
+}
+
+/// Close the dialog of work that finished by itself. The update dialog stays
+/// open if the user has it on the screen.
+pub fn close_finished_dialog(window: &mut Window, cx: &mut App) {
+    let shell = cx
+        .global::<Globals>()
+        .shell
+        .as_ref()
+        .and_then(|shell| shell.upgrade());
+    match shell {
+        Some(shell) => {
+            let update = shell.read(cx).update.clone();
+            update.update(cx, |update, cx| update.close_finished_work(window, cx));
+        }
+        None => window.close_dialog(cx),
     }
 }
 
@@ -618,6 +657,27 @@ impl Page {
 #[cfg(feature = "screenshot-tests")]
 pub use crate::pages::meeting::FixtureMeeting;
 
+/// The updater states of the screenshot tests.
+#[cfg(feature = "screenshot-tests")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixtureUpdate {
+    /// About: "Du har den nyeste version".
+    None,
+    /// About while it checks.
+    Checking,
+    /// The update dialog with release notes.
+    Available,
+    /// 42 % downloaded.
+    Downloading,
+    Ready,
+    /// "Genstart nu" during a recording.
+    Blocked,
+    /// The downloaded package was not the one released.
+    Failed,
+    /// Indstillinger > Generelt > Opdateringer with a new version waiting.
+    Settings,
+}
+
 /// Extra state of a screenshot fixture.
 #[cfg(feature = "screenshot-tests")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -650,8 +710,9 @@ pub enum FixtureVariant {
     DictationEmpty,
     /// Diktering with "Test tastatur" unfolded.
     DictationProbe,
-    /// The update dialog with a downloaded update over the home screen.
-    UpdateAvailable,
+    /// The updater (issue #170) in the About dialog, the update dialog or
+    /// Indstillinger.
+    Update(FixtureUpdate),
     /// "Gendan afbrudte møder" with two synthetic interrupted recordings.
     RecoveryDialog,
     /// The import dialog with a checked file and "Flere valg" open.
@@ -666,6 +727,9 @@ pub use crate::pages::settings::SettingsTab;
 
 pub struct Shell {
     focus_handle: gpui::FocusHandle,
+    /// The update dialog (`update_dialog`), shared by About, Indstillinger,
+    /// the notifications and the tray.
+    pub(crate) update: Entity<crate::update_dialog::UpdateView>,
     /// "Om Tingskriver", shown as a dialog (`about_dialog`).
     about: Entity<crate::about_dialog::AboutView>,
     /// The audio import dialog and the transcript import (`import`).
@@ -743,6 +807,7 @@ impl Shell {
             },
             recorder: None,
             host: None,
+            update: crate::update_dialog::fixture(variant),
         });
         crate::onboarding::set_fixture(
             match variant {
@@ -755,6 +820,7 @@ impl Shell {
         );
         init(model, cx);
         let shell = cx.new(|cx| Shell::new(None, window, cx));
+        cx.global_mut::<Globals>().shell = Some(shell.downgrade());
         shell.update(cx, |shell, cx| {
             shell.measurement = cx.new(|cx| {
                 crate::measurement::MeasurementView::fixture(
@@ -809,18 +875,20 @@ impl Shell {
                     view.update(cx, |view, cx| view.fixture(step, window, cx))
                 });
             }
-            if variant == FixtureVariant::UpdateAvailable {
-                // After this update, once the window's Root exists.
-                window.defer(cx, |window, cx| {
-                    crate::about_dialog::open_update(
-                        crate::about::UpdateStatus::ReadyAtRestart {
-                            version: "0.0.1-test".to_string(),
-                        },
-                        "0.0.0-test",
-                        window,
-                        cx,
-                    )
-                });
+            match variant {
+                FixtureVariant::Update(FixtureUpdate::None | FixtureUpdate::Checking) => {
+                    let about = shell.about.clone();
+                    window.defer(cx, move |window, cx| {
+                        crate::about_dialog::open_about(about, window, cx)
+                    });
+                }
+                FixtureVariant::Update(FixtureUpdate::Settings) => {
+                    shell.settings.scroll.scroll_to_bottom()
+                }
+                FixtureVariant::Update(_) => {
+                    shell.update.update(cx, |view, cx| view.show(window, cx))
+                }
+                _ => {}
             }
             shell.probe_line.update(cx, |input, cx| {
                 input.set_value("æøå ÆØÅ é ü @ €", window, cx)
@@ -886,12 +954,15 @@ impl Shell {
         });
         let page = model.read(cx).start_page;
         let settings = crate::pages::settings::SettingsView::new(&model, window, cx);
-        let about = cx.new(|cx| crate::about_dialog::AboutView::new(model.clone(), cx));
+        let update = cx.new(|cx| crate::update_dialog::UpdateView::new(model.clone(), window, cx));
+        let about =
+            cx.new(|cx| crate::about_dialog::AboutView::new(model.clone(), update.clone(), cx));
         let import = cx.new(|cx| crate::import::ImportView::new(model.clone(), window, cx));
         // The sidebar follows the Beta switch.
         subscriptions.push(cx.observe(&import, |_, _, cx| cx.notify()));
         let mut shell = Shell {
             focus_handle,
+            update,
             about,
             import,
             model,

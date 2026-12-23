@@ -8,38 +8,53 @@
 //! takes effect at the next start without ever replacing the files of an
 //! instance that is still running (and perhaps recording).
 //!
-//! [`start_background_checks`] looks for a newer release on GitHub shortly
-//! after start and then every few hours, and downloads it in the background
-//! (a delta package when one exists). Nothing happens outside an installed
-//! copy: `cargo run` and portable copies never update themselves.
+//! [`start`] sets up the updater the user sees (Om, Indstillinger, tray):
+//! the phases and rules are `tingskriver_core::updates::flow`, the user's
+//! choices `tingskriver_core::updates::settings`. This module only runs what
+//! the state machine asks for: Velopack, threads, and reading what the app is
+//! busy with. Nothing is downloaded before the user asks, and nothing at all
+//! happens outside an installed copy: `cargo run` and portable copies never
+//! update themselves.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
+
+use tingskriver_core::updates::flow::{step, Activity, Effect, Event, Phase, Problem, Running};
+use tingskriver_core::updates::settings::{Channel, UpdateSettings};
+use tokio::sync::{mpsc, watch};
 
 /// Releases and the update feed (`releases.win.json` on each release).
 pub const REPO_URL: &str = "https://github.com/mahope/tingskriver";
+
+/// The release page of `version` (`.github/workflows/app-release.yml` tags).
+pub fn release_url(version: &str) -> String {
+    [REPO_URL, "/releases/tag/app-v", version].concat()
+}
 
 /// `TINGSKRIVER_UPDATE_FEED`: `off`, a folder with Velopack release files
 /// or an `http(s)` URL to such a folder. For tests on a VM without a
 /// GitHub release.
 pub const FEED_ENV: &str = "TINGSKRIVER_UPDATE_FEED";
 
-/// The first check waits until startup is long done.
-pub const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
+/// `TINGSKRIVER_UPDATE_DOWNLOAD=1`: the automatic check also downloads what
+/// it finds. Only for `installer/smoke-test.ps1`, which has no user to press
+/// "Hent og installér".
+pub const DOWNLOAD_ENV: &str = "TINGSKRIVER_UPDATE_DOWNLOAD";
 
-/// Between checks while the app runs (it often runs for days in the tray).
-pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+/// How often a blocked update looks at whether the work is done.
+const ACTIVITY_INTERVAL: Duration = Duration::from_secs(1);
 
-/// After a failed check (offline, GitHub rate limit).
-pub const RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
+/// The longest sleep of the background thread before it looks at the clock
+/// again (the computer may have slept for days).
+const LONGEST_SLEEP: Duration = Duration::from_secs(60 * 60);
 
 /// Where updates come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Feed {
-    /// GitHub Releases of [`REPO_URL`]; pre-releases only for builds that
-    /// are pre-releases themselves (`0.5.1-dev.1`).
+    /// GitHub Releases of [`REPO_URL`]; pre-releases only in the beta
+    /// channel.
     GitHub {
         prerelease: bool,
     },
@@ -49,11 +64,12 @@ pub enum Feed {
 }
 
 impl Feed {
-    /// The feed for this build, from [`FEED_ENV`] when set.
-    pub fn choose(env: Option<&str>, version: &str) -> Feed {
+    /// The feed for this build, from [`FEED_ENV`] when set. Without a chosen
+    /// channel a pre-release follows beta and a release follows stable.
+    pub fn choose(env: Option<&str>, version: &str, channel: Option<Channel>) -> Feed {
         match env.map(str::trim).filter(|value| !value.is_empty()) {
             None => Feed::GitHub {
-                prerelease: is_prerelease(version),
+                prerelease: effective_channel(channel, version) == Channel::Beta,
             },
             Some(value) if value.eq_ignore_ascii_case("off") || value == "0" => Feed::Off,
             Some(value) if value.starts_with("http://") || value.starts_with("https://") => {
@@ -69,6 +85,15 @@ pub fn is_prerelease(version: &str) -> bool {
     version.split('+').next().unwrap_or(version).contains('-')
 }
 
+/// The channel in use: the user's choice, or the installed version's own.
+pub fn effective_channel(chosen: Option<Channel>, version: &str) -> Channel {
+    chosen.unwrap_or(if is_prerelease(version) {
+        Channel::Beta
+    } else {
+        Channel::Stable
+    })
+}
+
 /// Is `exe` inside a Velopack installation (`<root>\current\<exe>` next
 /// to `<root>\Update.exe`)?
 pub fn is_installed_layout(exe: &Path, exists: impl Fn(&Path) -> bool) -> bool {
@@ -82,86 +107,6 @@ pub fn is_installed_layout(exe: &Path, exists: impl Fn(&Path) -> bool) -> bool {
         && current
             .parent()
             .is_some_and(|root| exists(&root.join("Update.exe")))
-}
-
-/// Where the updater is.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum UpdateStatus {
-    /// Nothing known yet: no check has run in this process.
-    #[default]
-    Unavailable,
-    /// Not an installed copy, or updates are off.
-    Inactive,
-    Checking,
-    UpToDate,
-    /// The feed had no release of this app. On GitHub that also happens when
-    /// more than ten newer releases of other kinds (Tauri, pre-releases for
-    /// a release build) hide it (`installer/README.md`, "Updates").
-    NoReleaseFound,
-    Downloading {
-        version: String,
-    },
-    /// Downloaded; installs at the next start.
-    ReadyAtRestart {
-        version: String,
-    },
-    Failed {
-        detail: String,
-    },
-}
-
-impl UpdateStatus {
-    /// Danish text for a settings or about page.
-    pub fn label(&self) -> String {
-        match self {
-            UpdateStatus::Unavailable => {
-                tingskriver_core::strings::ABOUT_UPDATES_UNAVAILABLE.to_string()
-            }
-            UpdateStatus::Inactive => {
-                "Automatisk opdatering er slået fra for denne kopi.".to_string()
-            }
-            UpdateStatus::Checking => "Søger efter opdateringer …".to_string(),
-            UpdateStatus::UpToDate => "Du har den nyeste version.".to_string(),
-            UpdateStatus::NoReleaseFound => {
-                "Fandt ingen udgivelser at opdatere fra. Tingskriver prøver igen senere."
-                    .to_string()
-            }
-            UpdateStatus::Downloading { version } => format!("Henter version {version} …"),
-            UpdateStatus::ReadyAtRestart { version } => {
-                format!("Version {version} er klar og installeres, næste gang Tingskriver starter.")
-            }
-            UpdateStatus::Failed { .. } => {
-                "Kunne ikke søge efter opdateringer. Tingskriver prøver igen senere.".to_string()
-            }
-        }
-    }
-
-    /// How long until the next check after this result.
-    pub fn next_check(&self) -> Option<Duration> {
-        match self {
-            UpdateStatus::Unavailable
-            | UpdateStatus::Inactive
-            | UpdateStatus::ReadyAtRestart { .. } => None,
-            UpdateStatus::Failed { .. } => Some(RETRY_DELAY),
-            _ => Some(CHECK_INTERVAL),
-        }
-    }
-}
-
-static STATUS: Mutex<UpdateStatus> = Mutex::new(UpdateStatus::Inactive);
-
-/// The updater's state now.
-pub fn status() -> UpdateStatus {
-    STATUS
-        .lock()
-        .map(|s| s.clone())
-        .unwrap_or(UpdateStatus::Inactive)
-}
-
-fn set_status(status: UpdateStatus) {
-    if let Ok(mut current) = STATUS.lock() {
-        *current = status;
-    }
 }
 
 fn installed_exe() -> Option<PathBuf> {
@@ -226,73 +171,407 @@ pub fn apply_pending_update(primary: bool) {
     platform::apply_pending(&args);
 }
 
-/// One check (and download) at a time: the background thread and "Søg
-/// efter opdateringer" in About must not download the same package twice.
-static CHECK_LOCK: Mutex<()> = Mutex::new(());
-
-fn check_and_download_once(feed: &Feed) -> UpdateStatus {
-    let _guard = CHECK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    platform::check_and_download(feed)
+/// What the app shows the user without being asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    /// The automatic check found a new version.
+    Available(String),
+    /// The download is done.
+    Ready(String),
+    /// The work that held back "Genstart nu" is done.
+    AskRestart(String),
+    /// Velopack's updater waits for this process: quit now.
+    Quit,
 }
 
-/// The feed of an installed copy, or `None` when updates are off here.
-fn active_feed() -> Option<Feed> {
-    installed_exe()?;
+/// The one updater of this process.
+struct Updater {
+    phase: watch::Sender<Phase>,
+    notices: mpsc::UnboundedSender<Notice>,
+    data_dir: PathBuf,
+    recorder: Arc<tingskriver_host::Recorder>,
+    runtime: tokio::runtime::Handle,
+    /// The last check that got an answer, also when it could not be saved.
+    last_check: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
+    /// The background thread sleeps on this; saving the settings wakes it.
+    woken: Mutex<bool>,
+    wake: Condvar,
+}
+
+static UPDATER: OnceLock<Arc<Updater>> = OnceLock::new();
+
+/// What the window listens to.
+pub struct Listener {
+    pub phase: watch::Receiver<Phase>,
+    pub notices: mpsc::UnboundedReceiver<Notice>,
+}
+
+/// Set up the updater and start the automatic checks. Call once, when the
+/// recorder exists: an update must be able to see a running recording.
+pub fn start(
+    data_dir: PathBuf,
+    recorder: Arc<tingskriver_host::Recorder>,
+    runtime: tokio::runtime::Handle,
+) -> Listener {
     let env = std::env::var(FEED_ENV).ok();
-    let feed = Feed::choose(env.as_deref(), crate::about::VERSION);
-    (feed != Feed::Off).then_some(feed)
-}
-
-/// Does this copy update itself (an installed copy, feed not off)?
-pub fn updates_active() -> bool {
-    active_feed().is_some()
-}
-
-/// Check now, for "Søg efter opdateringer" in About (Tauri
-/// `About.tsx` `handleCheckForUpdates`). Blocks while it checks and
-/// downloads, so call it off the UI thread. A copy that does not update
-/// itself returns [`UpdateStatus::Inactive`] without touching the network.
-pub fn check_now() -> UpdateStatus {
-    let Some(feed) = active_feed() else {
-        return UpdateStatus::Inactive;
-    };
-    let status = check_and_download_once(&feed);
-    log::info!("update: manual check: {status:?}");
-    set_status(status.clone());
-    status
-}
-
-/// Look for updates in the background while the app runs.
-pub fn start_background_checks() {
-    if installed_exe().is_none() {
-        log::info!("update: not an installed copy; automatic updates are off");
-        return;
-    }
-    let env = std::env::var(FEED_ENV).ok();
-    let feed = Feed::choose(env.as_deref(), crate::about::VERSION);
-    if feed == Feed::Off {
+    let off = Feed::choose(env.as_deref(), crate::about::VERSION, None) == Feed::Off;
+    let phase = if installed_exe().is_none() {
+        log::info!("update: not an installed copy; updates are off");
+        Phase::Unavailable
+    } else if off {
         log::info!("update: turned off by {FEED_ENV}");
-        return;
+        Phase::Unavailable
+    } else {
+        Phase::Idle
+    };
+    let active = phase != Phase::Unavailable;
+    let (phase, phase_receiver) = watch::channel(phase);
+    let (notices, notice_receiver) = mpsc::unbounded_channel();
+    let updater = Arc::new(Updater {
+        phase,
+        notices,
+        data_dir,
+        recorder,
+        runtime,
+        last_check: Mutex::new(None),
+        woken: Mutex::new(false),
+        wake: Condvar::new(),
+    });
+    if active {
+        let background = updater.clone();
+        let spawned = std::thread::Builder::new()
+            .name("tingskriver-update".to_string())
+            .spawn(move || background.check_forever());
+        if let Err(e) = spawned {
+            log::warn!("update: could not start the update thread: {e}");
+        }
     }
-    log::info!("update: checking {feed:?}");
-    let spawned = std::thread::Builder::new()
-        .name("tingskriver-update".to_string())
-        .spawn(move || {
-            let mut delay = FIRST_CHECK_DELAY;
-            loop {
-                std::thread::sleep(delay);
-                let status = check_and_download_once(&feed);
-                log::info!("update: {status:?}");
-                let next = status.next_check();
-                set_status(status);
-                match next {
-                    Some(next) => delay = next,
-                    None => break,
+    let _ = UPDATER.set(updater);
+    Listener {
+        phase: phase_receiver,
+        notices: notice_receiver,
+    }
+}
+
+/// "Søg efter opdateringer". The user's own request, so it also works with
+/// automatic checks turned off.
+pub fn request_check() {
+    request(|_| Event::CheckRequested);
+}
+
+/// "Hent og installér".
+pub fn request_download() {
+    request(|updater| Event::DownloadRequested(updater.activity()));
+}
+
+/// "Genstart nu".
+pub fn request_restart() {
+    request(|updater| Event::RestartRequested(updater.activity()));
+}
+
+/// "Genstart senere", or giving up a waiting download.
+pub fn postpone() {
+    request(|_| Event::Postponed);
+}
+
+fn request(event: impl FnOnce(&Updater) -> Event) {
+    if let Some(updater) = UPDATER.get() {
+        let event = event(updater);
+        updater.dispatch(event);
+    }
+}
+
+/// Save a change of the user's choices. Blocks on the disk, so call it off
+/// the UI thread. A new channel forgets what the old one offered and is
+/// checked soon.
+pub fn change_settings(
+    data_dir: &Path,
+    change: impl FnOnce(&mut UpdateSettings),
+) -> Result<UpdateSettings, String> {
+    let mut channel_changed = false;
+    let saved = UpdateSettings::change(data_dir, |settings| {
+        let before = effective_channel(settings.channel, crate::about::VERSION);
+        change(settings);
+        channel_changed = effective_channel(settings.channel, crate::about::VERSION) != before;
+        if channel_changed {
+            settings.last_check = None;
+        }
+    })?;
+    if let Some(updater) = UPDATER.get() {
+        if channel_changed {
+            updater.remember_check(None);
+            updater.dispatch(Event::ChannelChanged);
+        }
+        *updater.woken.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        updater.wake.notify_all();
+    }
+    Ok(saved)
+}
+
+/// The log line for a phase; `installer/smoke-test.ps1` waits for these exact
+/// words, also from the version before this one.
+fn log_line(phase: &Phase) -> Option<String> {
+    Some(match phase {
+        Phase::Ready(release) => {
+            format!(
+                "update: ReadyAtRestart {{ version: {:?} }}",
+                release.version
+            )
+        }
+        Phase::UpToDate => "update: UpToDate".to_string(),
+        Phase::NoReleaseFound => "update: NoReleaseFound".to_string(),
+        Phase::Available(release) => {
+            format!("update: Available {{ version: {:?} }}", release.version)
+        }
+        Phase::Failed {
+            problem, action, ..
+        } => format!("update: Failed {{ action: {action:?}, problem: {problem:?} }}"),
+        Phase::Blocked { action, by, .. } => {
+            format!("update: Blocked {{ action: {action:?}, by: {by:?} }}")
+        }
+        _ => return None,
+    })
+}
+
+/// Stop new recordings and make sure nothing else runs, right before the app
+/// closes. On `Err` recordings are allowed again. `activity` is read once
+/// more after blocking, so work that started in between is seen.
+async fn hold_for_restart(
+    activity: impl Fn() -> Option<Activity>,
+    block: impl std::future::Future<Output = bool>,
+    unblock: impl FnOnce(),
+) -> Result<(), Activity> {
+    if let Some(by) = activity() {
+        return Err(by);
+    }
+    if !block.await {
+        return Err(Activity::Recording);
+    }
+    if let Some(by) = activity() {
+        unblock();
+        return Err(by);
+    }
+    Ok(())
+}
+
+impl Updater {
+    /// Take `event` through the state machine and publish the new phase.
+    fn advance(&self, event: Event) -> Option<Effect> {
+        let mut effect = None;
+        self.phase.send_if_modified(|phase| {
+            let before = phase.clone();
+            let (next, todo) = step(before.clone(), event);
+            effect = todo;
+            if next == before {
+                return false;
+            }
+            if std::mem::discriminant(&next) != std::mem::discriminant(&before) {
+                if let Some(line) = log_line(&next) {
+                    log::info!("{line}");
                 }
             }
+            *phase = next;
+            true
         });
-    if let Err(e) = spawned {
-        log::warn!("update: could not start the update thread: {e}");
+        effect
+    }
+
+    /// Take `event` and run what it asks for on another thread.
+    fn dispatch(self: &Arc<Self>, event: Event) {
+        let Some(effect) = self.advance(event) else {
+            return;
+        };
+        let this = self.clone();
+        match effect {
+            Effect::Check => {
+                self.runtime.spawn_blocking(move || this.check());
+            }
+            Effect::Download => {
+                self.runtime.spawn_blocking(move || this.download());
+            }
+            Effect::Restart => {
+                self.runtime.spawn(async move { this.restart().await });
+            }
+            Effect::WatchActivity => {
+                self.runtime.spawn(async move {
+                    while matches!(*this.phase.borrow(), Phase::Blocked { .. }) {
+                        tokio::time::sleep(ACTIVITY_INTERVAL).await;
+                        this.dispatch(Event::ActivityRead(this.activity()));
+                    }
+                });
+            }
+            Effect::AskAboutRestart => self.notify(Notice::AskRestart),
+        }
+    }
+
+    /// Send the notice for the release of the current phase.
+    fn notify(&self, notice: fn(String) -> Notice) {
+        let version = self.phase.borrow().release().map(|r| r.version.clone());
+        if let Some(version) = version {
+            let _ = self.notices.send(notice(version));
+        }
+    }
+
+    /// What an update must not interrupt right now.
+    fn activity(&self) -> Option<Activity> {
+        use tingskriver_core::{audio, dictation};
+        use tingskriver_host::recorder::Phase as RecorderPhase;
+        let recorder = self.recorder.state().phase;
+        Running {
+            recording: audio::recording_commands::is_recording_now()
+                || recorder.is_recording()
+                || matches!(recorder, RecorderPhase::Starting | RecorderPhase::Stopping),
+            dictation: dictation::service::is_busy(),
+            finishing: matches!(
+                recorder,
+                RecorderPhase::SavingMeeting | RecorderPhase::Finishing
+            ) || audio::finalize::is_finalizing()
+                || audio::retranscription::is_retranscription_in_progress(),
+            import: audio::import::is_import_in_progress(),
+        }
+        .activity()
+    }
+
+    fn settings(&self) -> UpdateSettings {
+        UpdateSettings::load(&self.data_dir).unwrap_or_else(|e| {
+            log::warn!("update: settings not readable, no automatic checks: {e}");
+            UpdateSettings::unreadable()
+        })
+    }
+
+    fn remember_check(&self, at: Option<chrono::DateTime<chrono::Utc>>) {
+        *self.last_check.lock().unwrap_or_else(|e| e.into_inner()) = at;
+    }
+
+    fn feed(&self) -> Feed {
+        let env = std::env::var(FEED_ENV).ok();
+        Feed::choose(
+            env.as_deref(),
+            crate::about::VERSION,
+            self.settings().channel,
+        )
+    }
+
+    fn check(self: &Arc<Self>) {
+        let mut feed = self.feed();
+        let result = loop {
+            let result = platform::check(&feed);
+            let now = self.feed();
+            if now == feed {
+                break result;
+            }
+            // The user chose another channel meanwhile: ask that one instead.
+            feed = now;
+        };
+        if result.is_ok() {
+            let now = chrono::Utc::now();
+            self.remember_check(Some(now));
+            if let Err(e) = UpdateSettings::note_check(&self.data_dir, now) {
+                log::warn!("update: could not note the check: {e}");
+            }
+        }
+        self.dispatch(Event::CheckFinished(result));
+    }
+
+    fn download(self: &Arc<Self>) {
+        let (progress, received) = std::sync::mpsc::channel::<i16>();
+        let reporter = self.clone();
+        let forwarding = std::thread::spawn(move || {
+            for percent in received {
+                reporter.dispatch(Event::Progress(percent.clamp(0, 100) as u8));
+            }
+        });
+        let result = platform::download(&self.feed(), progress);
+        // The sender is gone; the last progress lands before the result.
+        let _ = forwarding.join();
+        self.dispatch(Event::DownloadFinished(result));
+        if matches!(*self.phase.borrow(), Phase::Ready(_)) {
+            self.notify(Notice::Ready);
+        }
+    }
+
+    async fn restart(self: &Arc<Self>) {
+        use tingskriver_core::audio::recording_commands::{
+            block_recordings_if_idle, unblock_recordings,
+        };
+        let held = hold_for_restart(
+            || self.activity(),
+            block_recordings_if_idle(),
+            unblock_recordings,
+        )
+        .await;
+        if let Err(by) = held {
+            self.dispatch(Event::RestartInterrupted(by));
+            return;
+        }
+        let started = tokio::task::spawn_blocking(platform::restart)
+            .await
+            .unwrap_or(Err(Problem::Other));
+        match started {
+            Ok(()) => {
+                let _ = self.notices.send(Notice::Quit);
+            }
+            Err(problem) => {
+                unblock_recordings();
+                self.dispatch(Event::RestartFailed(problem));
+            }
+        }
+    }
+
+    /// The automatic checks, by the user's choice.
+    fn check_forever(self: Arc<Self>) {
+        let download = std::env::var(DOWNLOAD_ENV).is_ok_and(|value| value == "1");
+        let (mut first, mut failed) = (true, false);
+        loop {
+            let remembered = *self.last_check.lock().unwrap_or_else(|e| e.into_inner());
+            let due = self.settings().with_last_check(remembered).next_check(
+                chrono::Utc::now(),
+                first,
+                failed,
+            );
+            let long = due.is_none_or(|wait| wait > LONGEST_SLEEP);
+            if self.sleep(due.unwrap_or(LONGEST_SLEEP).min(LONGEST_SLEEP)) {
+                // New choices: do not hold them back for an earlier failure.
+                failed = false;
+                continue;
+            }
+            if long {
+                continue;
+            }
+            // Read again right before the network: the user may have turned
+            // the checks off while the thread slept.
+            if !self.settings().automatic {
+                continue;
+            }
+            first = false;
+            // An update the user already knows about stays what is offered.
+            let known = self.phase.borrow().release().is_some();
+            if known || self.advance(Event::CheckRequested) != Some(Effect::Check) {
+                failed = false;
+                // Look again later, not at once.
+                self.sleep(LONGEST_SLEEP);
+                continue;
+            }
+            self.check();
+            let phase = self.phase.borrow().clone();
+            failed = matches!(phase, Phase::Failed { .. });
+            if matches!(phase, Phase::Available(_)) {
+                self.notify(Notice::Available);
+                if download {
+                    self.dispatch(Event::DownloadRequested(self.activity()));
+                }
+            }
+        }
+    }
+
+    /// Sleep for `wait`; `true` when the settings changed meanwhile.
+    fn sleep(&self, wait: Duration) -> bool {
+        let woken = self.woken.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut woken, _) = self
+            .wake
+            .wait_timeout_while(woken, wait, |woken| !*woken)
+            .unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *woken)
     }
 }
 
@@ -301,11 +580,13 @@ mod platform {
     use std::path::PathBuf;
 
     use std::sync::atomic::Ordering;
+    use std::sync::Mutex;
 
+    use tingskriver_core::updates::flow::{io_problem, network_problem, Found, Problem, Release};
     use velopack::sources::{FileSource, GithubSource, HttpSource, NoneSource};
-    use velopack::{UpdateCheck, UpdateManager, VelopackApp};
+    use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp, VelopackAsset};
 
-    use super::{set_status, Feed, UpdateStatus, REPO_URL, RESTARTED_AFTER_UPDATE};
+    use super::{Feed, REPO_URL, RESTARTED_AFTER_UPDATE};
 
     fn log_report(hook: &str, report: Vec<String>) {
         for line in report {
@@ -372,56 +653,119 @@ mod platform {
         }
     }
 
-    pub fn check_and_download(feed: &Feed) -> UpdateStatus {
-        let failed = |e: velopack::Error| UpdateStatus::Failed {
-            detail: e.to_string(),
-        };
-        let manager = match manager(feed) {
-            Ok(manager) => manager,
-            Err(e) => return failed(e),
-        };
-        if let Some(pending) = manager.get_update_pending_restart() {
-            return UpdateStatus::ReadyAtRestart {
-                version: pending.Version,
-            };
+    /// What the last check found, for the download.
+    static FOUND: Mutex<Option<UpdateInfo>> = Mutex::new(None);
+
+    fn problem(doing: &str, error: velopack::Error) -> Problem {
+        use velopack::Error;
+        log::warn!("update: {doing}: {error}");
+        match error {
+            Error::Io(e) => io_problem(&e),
+            Error::Network(e) => network_problem(&e.to_string()),
+            Error::ChecksumInvalid(..)
+            | Error::SizeInvalid(..)
+            | Error::InvalidPackage(..)
+            | Error::Zip(..) => Problem::Untrusted,
+            _ => Problem::Other,
         }
-        set_status(UpdateStatus::Checking);
-        let update = match manager.check_for_updates() {
-            Ok(UpdateCheck::UpdateAvailable(update)) => update,
-            Ok(UpdateCheck::NoUpdateAvailable) => return UpdateStatus::UpToDate,
+    }
+
+    fn release(asset: &VelopackAsset, size: u64) -> Release {
+        Release {
+            version: asset.Version.clone(),
+            size: (size > 0).then_some(size),
+            notes: asset.NotesMarkdown.clone(),
+        }
+    }
+
+    pub fn check(feed: &Feed) -> Result<Found, Problem> {
+        let manager = manager(feed).map_err(|e| problem("open the feed", e))?;
+        if let Some(pending) = manager.get_update_pending_restart() {
+            return Ok(Found::Downloaded(release(&pending, pending.Size)));
+        }
+        match manager.check_for_updates() {
+            Ok(UpdateCheck::UpdateAvailable(update)) => {
+                let full = &update.TargetFullRelease;
+                let deltas: u64 = update.DeltasToTarget.iter().map(|delta| delta.Size).sum();
+                let found = release(full, if deltas > 0 { deltas } else { full.Size });
+                *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = Some(*update);
+                Ok(Found::New(found))
+            }
+            Ok(UpdateCheck::NoUpdateAvailable) => Ok(Found::Nothing),
             Ok(UpdateCheck::RemoteIsEmpty) => {
                 log::warn!("update: the feed has no release of this app; newer releases of other kinds may hide it");
-                return UpdateStatus::NoReleaseFound;
+                Ok(Found::EmptyFeed)
             }
-            Err(e) => return failed(e),
-        };
-        let version = update.TargetFullRelease.Version.clone();
-        let kind = if update.DeltasToTarget.is_empty() {
-            "full"
-        } else {
-            "delta"
-        };
-        log::info!("update: downloading {version} ({kind})");
-        set_status(UpdateStatus::Downloading {
-            version: version.clone(),
-        });
-        match manager.download_updates(&update, None) {
-            Ok(()) => UpdateStatus::ReadyAtRestart { version },
-            Err(e) => failed(e),
+            Err(e) => Err(problem("check", e)),
         }
+    }
+
+    /// Download what [`check`] found. Velopack verifies size and checksum
+    /// before the package counts as downloaded.
+    pub fn download(feed: &Feed, progress: std::sync::mpsc::Sender<i16>) -> Result<(), Problem> {
+        let manager = manager(feed).map_err(|e| problem("open the feed", e))?;
+        // Taken: after a failure "Prøv igen" asks the feed again, since the
+        // release may have been replaced.
+        let found = FOUND.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let update = match found {
+            Some(update) => update,
+            None => match manager.check_for_updates() {
+                Ok(UpdateCheck::UpdateAvailable(update)) => *update,
+                Ok(_) => {
+                    log::warn!("update: the version is no longer in the feed");
+                    return Err(Problem::Other);
+                }
+                Err(e) => return Err(problem("check before the download", e)),
+            },
+        };
+        log::info!(
+            "update: downloading {} ({} delta packages)",
+            update.TargetFullRelease.Version,
+            update.DeltasToTarget.len()
+        );
+        manager
+            .download_updates(&update, Some(progress))
+            .map_err(|e| problem("download", e))
+    }
+
+    /// Start Velopack's updater for the downloaded version. It waits for this
+    /// process to exit, installs and starts the app again.
+    pub fn restart() -> Result<(), Problem> {
+        let manager = UpdateManager::new(NoneSource {}, None, None)
+            .map_err(|e| problem("open the downloaded update", e))?;
+        let Some(pending) = manager.get_update_pending_restart() else {
+            log::warn!("update: the downloaded version is gone");
+            return Err(Problem::Other);
+        };
+        log::info!("update: restarting to install {}", pending.Version);
+        manager
+            .wait_exit_then_apply_updates(&pending, false, true, Vec::<String>::new())
+            .map_err(|e| problem("start the installer", e))
     }
 }
 
 #[cfg(not(windows))]
 mod platform {
-    use super::{Feed, UpdateStatus};
+    //! Only Windows has an installer; elsewhere the phase stays
+    //! [`super::Phase::Unavailable`] and none of these are reached.
+    use tingskriver_core::updates::flow::{Found, Problem};
+
+    use super::Feed;
 
     pub fn run_velopack_app(_exe: std::path::PathBuf) {}
 
     pub fn apply_pending(_args: &[String]) {}
 
-    pub fn check_and_download(_feed: &Feed) -> UpdateStatus {
-        UpdateStatus::Inactive
+    pub fn check(_feed: &Feed) -> Result<Found, Problem> {
+        Err(Problem::Other)
+    }
+
+    pub fn download(_feed: &Feed, _progress: std::sync::mpsc::Sender<i16>) -> Result<(), Problem> {
+        Err(Problem::Other)
+    }
+
+    pub fn restart() -> Result<(), Problem> {
+        Err(Problem::Other)
     }
 }
 
@@ -432,30 +776,39 @@ mod tests {
     #[test]
     fn dev_builds_follow_pre_releases_and_releases_do_not() {
         assert_eq!(
-            Feed::choose(None, "0.5.1-dev.1"),
+            Feed::choose(None, "0.5.1-dev.1", None),
             Feed::GitHub { prerelease: true }
         );
         assert_eq!(
-            Feed::choose(None, "0.5.1"),
+            Feed::choose(None, "0.5.1", None),
             Feed::GitHub { prerelease: false }
         );
         assert_eq!(
-            Feed::choose(Some("  "), "0.5.1"),
+            Feed::choose(Some("  "), "0.5.1", None),
             Feed::GitHub { prerelease: false }
         );
         assert!(!is_prerelease("0.5.1+build-7"));
+        // The user's choice wins over the installed version.
+        assert_eq!(
+            Feed::choose(None, "0.5.1", Some(Channel::Beta)),
+            Feed::GitHub { prerelease: true }
+        );
+        assert_eq!(
+            Feed::choose(None, "0.5.1-dev.1", Some(Channel::Stable)),
+            Feed::GitHub { prerelease: false }
+        );
     }
 
     #[test]
     fn the_feed_can_be_overridden_for_tests() {
-        assert_eq!(Feed::choose(Some("off"), "0.5.1"), Feed::Off);
-        assert_eq!(Feed::choose(Some("0"), "0.5.1"), Feed::Off);
+        assert_eq!(Feed::choose(Some("off"), "0.5.1", None), Feed::Off);
+        assert_eq!(Feed::choose(Some("0"), "0.5.1", None), Feed::Off);
         assert_eq!(
-            Feed::choose(Some(r"C:\feed"), "0.5.1"),
+            Feed::choose(Some(r"C:\feed"), "0.5.1", None),
             Feed::Folder(PathBuf::from(r"C:\feed"))
         );
         assert_eq!(
-            Feed::choose(Some("http://10.0.0.5:8000/"), "0.5.1"),
+            Feed::choose(Some("http://10.0.0.5:8000/"), "0.5.1", None),
             Feed::Http("http://10.0.0.5:8000/".to_string())
         );
     }
@@ -495,32 +848,76 @@ mod tests {
         assert!(!should_apply_pending(true, true, true));
     }
 
+    /// `installer/smoke-test.ps1` and older predecessors depend on it.
     #[test]
-    fn checks_stop_once_an_update_waits_for_restart() {
-        let ready = UpdateStatus::ReadyAtRestart {
-            version: "0.5.2".to_string(),
-        };
-        assert_eq!(ready.next_check(), None);
-        assert_eq!(UpdateStatus::Inactive.next_check(), None);
-        assert_eq!(UpdateStatus::UpToDate.next_check(), Some(CHECK_INTERVAL));
+    fn the_smoke_test_finds_its_log_lines() {
+        use tingskriver_core::updates::flow::{Action, Release};
+        let ready = Phase::Ready(Release {
+            version: "0.5.2".into(),
+            ..Default::default()
+        });
         assert_eq!(
-            UpdateStatus::NoReleaseFound.next_check(),
-            Some(CHECK_INTERVAL)
+            log_line(&ready).as_deref(),
+            Some("update: ReadyAtRestart { version: \"0.5.2\" }")
         );
-        assert_ne!(
-            UpdateStatus::NoReleaseFound.label(),
-            UpdateStatus::UpToDate.label()
-        );
-        assert_eq!(
-            UpdateStatus::Failed {
-                detail: "offline".into()
-            }
-            .next_check(),
-            Some(RETRY_DELAY)
-        );
-        assert!(ready.label().contains("0.5.2"));
-        assert!(UpdateStatus::Failed { detail: "x".into() }
-            .label()
-            .starts_with("Kunne ikke"));
+        let script = include_str!("../../../installer/smoke-test.ps1");
+        assert!(script.contains("'update: ReadyAtRestart { version: \"'"));
+        assert!(script.contains(DOWNLOAD_ENV));
+        for (phase, line) in [
+            (Phase::UpToDate, "update: UpToDate"),
+            (Phase::NoReleaseFound, "update: NoReleaseFound"),
+            (
+                Phase::Failed {
+                    problem: Problem::Offline,
+                    action: Action::Check,
+                    release: None,
+                },
+                "update: Failed",
+            ),
+        ] {
+            assert!(log_line(&phase).unwrap().starts_with(line));
+            assert!(script.contains(line));
+        }
+    }
+
+    /// Drive [`hold_for_restart`] with what the app is busy with before and
+    /// after recordings are blocked. Returns the result and whether
+    /// recordings are still blocked.
+    fn hold(
+        before: Option<Activity>,
+        idle: bool,
+        after: Option<Activity>,
+    ) -> (Result<(), Activity>, bool) {
+        use std::cell::Cell;
+        let blocked = Cell::new(false);
+        let result = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(hold_for_restart(
+                || if blocked.get() { after } else { before },
+                async {
+                    blocked.set(idle);
+                    idle
+                },
+                || blocked.set(false),
+            ));
+        (result, blocked.get())
+    }
+
+    #[test]
+    fn a_restart_never_interrupts_work() {
+        assert_eq!(hold(None, true, None), (Ok(()), true));
+        for by in [
+            Activity::Recording,
+            Activity::Dictation,
+            Activity::Finishing,
+            Activity::Import,
+        ] {
+            assert_eq!(hold(Some(by), true, None), (Err(by), false));
+            // Started while recordings were being blocked: allowed again.
+            assert_eq!(hold(None, true, Some(by)), (Err(by), false));
+        }
+        // Core says a recording is starting or running.
+        assert_eq!(hold(None, false, None), (Err(Activity::Recording), false));
     }
 }

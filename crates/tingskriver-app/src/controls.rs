@@ -181,6 +181,41 @@ pub fn segmented(
         }))
 }
 
+/// Key context for dialog content whose buttons take Enter themselves.
+/// gpui-component binds Enter to "confirm and close" for a whole dialog, which
+/// would otherwise close it instead of pressing the focused button.
+pub const DIALOG_BUTTONS: &str = "DialogButtons";
+
+/// Register the key bindings of the controls. Call after
+/// `gpui_component::init`.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([gpui::KeyBinding::new(
+        "enter",
+        gpui::NoAction {},
+        Some(DIALOG_BUTTONS),
+    )]);
+}
+
+/// Scroll a focused text box with the arrow keys, Page Up/Down, Home and End.
+/// `false`: not a scrolling key.
+pub fn scroll_by_key(scroll: &gpui::ScrollHandle, event: &gpui::KeyDownEvent) -> bool {
+    let mut offset = scroll.offset();
+    let page = scroll.bounds().size.height;
+    let line = theme::about_dialog::DOCUMENT_SCROLL_LINE;
+    offset.y = match event.keystroke.key.as_str() {
+        "down" => offset.y - line,
+        "up" => offset.y + line,
+        "pagedown" => offset.y - page,
+        "pageup" => offset.y + page,
+        "home" => gpui::px(0.),
+        "end" => -scroll.max_offset().y,
+        _ => return false,
+    };
+    offset.y = offset.y.clamp(-scroll.max_offset().y, gpui::px(0.));
+    scroll.set_offset(offset);
+    true
+}
+
 /// The buttons of the floating recording pill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pill {

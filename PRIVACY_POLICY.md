@@ -1,6 +1,6 @@
 # Tingskriver Privacy Policy
 
-*Last updated: 11 November 2026. Applies to the current Tingskriver app (GPUI) and, where noted, the Tauri app it replaces.*
+*Last updated: 23 December 2026. Applies to the current Tingskriver app (GPUI) and, where noted, the Tauri app it replaces.*
 
 Tingskriver records, transcribes and summarizes meetings on your own computer. There is no Tingskriver server, no account, no analytics and no telemetry: the project operates nothing that receives your data. This page lists every feature that makes a network request, what leaves your machine, to whom, and how to turn it off. Everything not in the table stays on your machine.
 
@@ -18,7 +18,7 @@ This table is the single source of truth for the in-app privacy page (#84) and f
 | Dictation with Syv.ai (engine "auto" and a Syv.ai key saved) | The recorded dictation clip as WAV, your dictionary words as a hint, and the language | `platform.syv.ai` (or the Syv.ai address set in dictation settings) | Set the dictation engine to "local", or delete the key. With no key, dictation runs locally. |
 | Calendar (private ICS address) | A request for the calendar file, with the ETag from the last fetch. Redirects are not followed. Titles and participants are read on your machine and are not sent anywhere. | The host of the ICS address you pasted (for example Google or Microsoft). The address is stored in Windows Credential Manager. | Delete the saved address; this removes the stored credential |
 | Approved delivery of a meeting | The transcript, approved summary, notes and metadata (no audio) when you approve an export. Channel webhooks get an abbreviated summary. | The folder, webhook (generic, Slack, Discord or Teams) or SSH/SFTP server you configured | Off by default. "Kun lokal" and "Privat tilstand" block every delivery, including tests and queued retries. See [delivery](docs/delivery.md). |
-| Update check | A standard HTTPS request for the list of releases and, when a newer version exists, the download: your IP address and the version in the request. No meeting data, no identifier. The first check runs about a minute after start, then every six hours. | GitHub (`github.com`, and `api.github.com` for the release list of the Tauri app and its move to the new app) | Set the environment variable `TINGSKRIVER_UPDATE_FEED=off`. There is no switch in the app yet. |
+| Update check | A standard HTTPS request for the list of releases and, when a newer version exists, the download: your IP address and the version in the request. No meeting data, no identifier. By default the first check runs about a minute after start, then every six hours; you can choose daily or weekly. A new version is only downloaded when you press "Hent og installér". | GitHub (`github.com`, and `api.github.com` for the release list of the Tauri app and its move to the new app) | Turn off **Søg automatisk efter opdateringer** under **Indstillinger → Generelt → Opdateringer**. The app then only checks when you press "Søg efter opdateringer" yourself. The environment variable `TINGSKRIVER_UPDATE_FEED=off` turns that off too. |
 | Website links on the About page (only when you click them) | Nothing from Tingskriver. Your browser opens the page and sends what any page visit sends, such as your IP address. | `mahoje.dk` and the project site `tingskriver.mahoje.dk` | Do not click the links |
 | Logs and crash dumps | Nothing; both stay on your computer. | Nobody | See below |
 
@@ -31,7 +31,7 @@ Structured meeting reports send the transcript and your own notes, including not
 1. Use the built-in models for transcription and summaries (the default for summaries).
 2. Set the dictation engine to "local" or do not enter a Syv.ai key.
 3. Do not add an AI provider, a calendar address or a delivery target, or switch on "Kun lokal" and "Privat tilstand".
-4. Download the models once, or copy them into the models folder, and set `TINGSKRIVER_UPDATE_FEED=off` if you do not want update checks.
+4. Download the models once, or copy them into the models folder, and turn off the automatic update check under **Indstillinger → Generelt → Opdateringer**.
 
 ## Where your data is stored
 

@@ -7,6 +7,17 @@ use tingskriver_core::strings;
 
 // Exact path + literal exemptions: technical strings and ownership-limited baseline.
 const ALLOW: &[(&str, &str)] = &[
+    // Log lines `installer/smoke-test.ps1` waits for.
+    ("update.rs", "update: ReadyAtRestart {{ version: {:?} }}"),
+    ("update.rs", "update: Available {{ version: {:?} }}"),
+    (
+        "update.rs",
+        "update: Failed {{ action: {action:?}, problem: {problem:?} }}",
+    ),
+    (
+        "update.rs",
+        "update: Blocked {{ action: {action:?}, by: {by:?} }}",
+    ),
     ("ui.rs", "database task stopped: {error}"), // diagnostic fed into DbFailure
     ("ui.rs", "page-{title}"),                   // GPUI element identity
     (
@@ -24,11 +35,6 @@ const ALLOW: &[(&str, &str)] = &[
     (
         "crash.rs",
         r#"{what}\n\n{log}\n\nVælg \"Prøv igen\" for at starte Tingskriver igen."#,
-    ),
-    ("update.rs", "Henter version {version} …"),
-    (
-        "update.rs",
-        "Version {version} er klar og installeres, næste gang Tingskriver starter.",
     ),
 ];
 

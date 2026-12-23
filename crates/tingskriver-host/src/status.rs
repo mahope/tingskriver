@@ -36,6 +36,26 @@ pub struct TrayStatus {
     pub shortcut_problems: Vec<String>,
     /// Tingskriver runs as administrator.
     pub elevated: bool,
+    /// Where the app's updater is.
+    pub update: TrayUpdate,
+}
+
+/// The update entry of the menu, as the app words it
+/// (`tingskriver_core::strings::updates::tray`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayUpdate {
+    pub text: String,
+    /// A new version waits for the user: the tooltip says so too.
+    pub waiting: bool,
+}
+
+impl Default for TrayUpdate {
+    fn default() -> Self {
+        TrayUpdate {
+            text: tingskriver_core::strings::updates::CHECK.to_string(),
+            waiting: false,
+        }
+    }
 }
 
 /// The coloured dot on the tray icon.
@@ -55,6 +75,8 @@ pub enum MenuEntry {
     Ask,
     Open,
     About,
+    /// Look for updates, or show the one that waits.
+    Update,
     Quit,
 }
 
@@ -67,17 +89,19 @@ impl MenuEntry {
             Self::Ask => "tingskriver.ask",
             Self::Open => "tingskriver.open",
             Self::About => "tingskriver.about",
+            Self::Update => "tingskriver.update",
             Self::Quit => "tingskriver.quit",
         }
     }
 
     /// Menu order; a separator goes before `Open`.
-    pub const ALL: [MenuEntry; 6] = [
+    pub const ALL: [MenuEntry; 7] = [
         MenuEntry::NewRecording,
         MenuEntry::Dictate,
         MenuEntry::Ask,
         MenuEntry::Open,
         MenuEntry::About,
+        MenuEntry::Update,
         MenuEntry::Quit,
     ];
 }
@@ -130,6 +154,8 @@ impl TrayStatus {
         };
         let text = match self.problem() {
             Some(problem) => format!("{headline}\n{problem}"),
+            // A problem comes first; the menu still names the update.
+            None if self.update.waiting => format!("{headline}\n{}", self.update.text),
             None => headline,
         };
         truncate(&text, TOOLTIP_MAX)
@@ -156,6 +182,7 @@ impl TrayStatus {
             },
             MenuEntry::Ask => label("Spørg (kommer senere)", false),
             MenuEntry::About => label(tingskriver_core::strings::ABOUT, true),
+            MenuEntry::Update => label(&self.update.text, true),
             MenuEntry::Open => label("Åbn Tingskriver", true),
             MenuEntry::Quit => label("Afslut", true),
         }
@@ -278,6 +305,31 @@ mod tests {
             ..ready()
         };
         assert!(s.tooltip().contains("administrator"), "{}", s.tooltip());
+    }
+
+    /// A waiting update shows in the menu and the tooltip, but never hides a
+    /// problem or changes the icon.
+    #[test]
+    fn a_waiting_update_is_discreet() {
+        assert_eq!(
+            ready().menu(MenuEntry::Update).text,
+            "Søg efter opdateringer"
+        );
+        let s = TrayStatus {
+            update: TrayUpdate {
+                text: "Ny version 0.5.6…".into(),
+                waiting: true,
+            },
+            ..ready()
+        };
+        assert_eq!(s.menu(MenuEntry::Update).text, "Ny version 0.5.6…");
+        assert!(s.tooltip().ends_with("\nNy version 0.5.6…"));
+        assert_eq!(s.icon(), IconState::Idle);
+        let s = TrayStatus {
+            shortcut_problems: vec!["Et andet program bruger Ctrl+Alt+N".into()],
+            ..s
+        };
+        assert!(s.tooltip().ends_with("Ctrl+Alt+N"));
     }
 
     #[test]

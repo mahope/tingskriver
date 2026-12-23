@@ -300,6 +300,7 @@ impl Shell {
         let page = self.page;
         let on_page = |p: Page| page == p;
         let audio_import = self.import.read(cx).audio_enabled();
+        let update = self.model.read(cx).update.waiting();
         v_flex()
             .flex_none()
             .border_t_1()
@@ -340,15 +341,27 @@ impl Shell {
                 h_flex()
                     .gap(space::XS)
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(self.footer_row(
-                        "sidebar-settings",
-                        IconName::Settings,
-                        strings::SETTINGS,
-                        // Måling is a sub-page of Indstillinger (Job 6).
-                        on_page(Page::Settings) || on_page(Page::Measurement),
-                        Destination::Page(Page::Settings),
-                        cx,
-                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .relative()
+                            .child(
+                                self.footer_row(
+                                    "sidebar-settings",
+                                    IconName::Settings,
+                                    strings::SETTINGS,
+                                    // Måling is a sub-page of Indstillinger (Job 6).
+                                    on_page(Page::Settings) || on_page(Page::Measurement),
+                                    Destination::Page(Page::Settings),
+                                    cx,
+                                )
+                                .when(update, |row| {
+                                    row.accessibility_label(strings::updates::SETTINGS_BADGE)
+                                }),
+                            )
+                            .when(update, |row| row.child(update_dot(palette.primary))),
+                    )
                     .child(self.info_button(false, cx)),
             )
             .into_any_element()
@@ -433,6 +446,7 @@ impl Shell {
             this.on_click(self.on_nav(Destination::Record, cx))
         });
         let page = self.page;
+        let update = self.model.read(cx).update.waiting();
         v_flex()
             .items_center()
             .gap(space::MD)
@@ -487,18 +501,39 @@ impl Shell {
                 .on_click(self.on_nav(Destination::Page(Page::Dictation), cx)),
             )
             .child(
-                self.collapsed_item(
-                    "collapsed-settings",
-                    IconName::Settings,
-                    strings::SETTINGS,
-                    matches!(page, Page::Settings | Page::Measurement),
-                    cx,
-                )
-                .on_click(self.on_nav(Destination::Page(Page::Settings), cx)),
+                div()
+                    .relative()
+                    .child(
+                        self.collapsed_item(
+                            "collapsed-settings",
+                            IconName::Settings,
+                            if update {
+                                strings::updates::SETTINGS_BADGE
+                            } else {
+                                strings::SETTINGS
+                            },
+                            matches!(page, Page::Settings | Page::Measurement),
+                            cx,
+                        )
+                        .on_click(self.on_nav(Destination::Page(Page::Settings), cx)),
+                    )
+                    .when(update, |item| item.child(update_dot(palette.primary))),
             )
             .child(self.info_button(true, cx))
             .into_any_element()
     }
+}
+
+/// The dot on Indstillinger while a new version waits; the button's name says
+/// the same to a screen reader.
+fn update_dot(color: gpui::Hsla) -> impl IntoElement {
+    div()
+        .absolute()
+        .top(size::UPDATE_DOT)
+        .right(size::UPDATE_DOT)
+        .size(size::UPDATE_DOT)
+        .rounded(theme::RADIUS_FULL)
+        .bg(color)
 }
 
 /// A 44 px square button with a 20 px icon (the collapsed column).

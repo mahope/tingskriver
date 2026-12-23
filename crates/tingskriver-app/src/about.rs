@@ -5,16 +5,6 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const COMMIT: &str = env!("TINGSKRIVER_COMMIT");
 pub const BUILD_DATE: &str = env!("TINGSKRIVER_BUILD_DATE");
 
-pub use crate::update::UpdateStatus;
-
-/// Snapshot only: opening About never starts an update check.
-pub fn update_status() -> UpdateStatus {
-    match crate::update::status() {
-        UpdateStatus::Inactive => UpdateStatus::Unavailable,
-        status => status,
-    }
-}
-
 pub fn metadata() -> String {
     metadata_with(
         VERSION,
@@ -146,9 +136,5 @@ mod tests {
             assert_eq!(safe_model(Some(private)), strings::UNKNOWN);
         }
         assert!(DOCUMENTS.iter().all(|(_, body)| !body.is_empty()));
-        assert_eq!(
-            UpdateStatus::default().label(),
-            strings::ABOUT_UPDATES_UNAVAILABLE
-        );
     }
 }

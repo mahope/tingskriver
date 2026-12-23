@@ -197,6 +197,8 @@ try {
   # lines written from now on.
   Get-Process -Name 'tingskriver-app' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 2
+  # The app only downloads when the user asks; here the test asks.
+  if ($ExpectedUpdateVersion) { $env:TINGSKRIVER_UPDATE_DOWNLOAD = '1' }
   $logBefore = (Read-LogText).Length
   $app = Start-Process -FilePath $exe -ArgumentList '--hidden' -PassThru
   $deadline = (Get-Date).AddSeconds($KeepAliveSeconds)
