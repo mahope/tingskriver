@@ -216,6 +216,9 @@ impl UpdateView {
         let palette = palette(cx);
         let row = |label: &'static str, value: String, accent: bool| {
             h_flex()
+                .id(label)
+                .role(Role::Label)
+                .aria_value(format!("{label} {value}"))
                 .justify_between()
                 .child(div().text_color(palette.muted_foreground).child(label))
                 .child(
@@ -247,6 +250,9 @@ impl UpdateView {
                 .gap(space::XS)
                 .child(
                     div()
+                        .id("update-notes-missing")
+                        .role(Role::Label)
+                        .aria_value(text::NOTES_MISSING)
                         .text_color(palette.muted_foreground)
                         .child(text::NOTES_MISSING),
                 )
@@ -257,18 +263,28 @@ impl UpdateView {
                 )
                 .into_any_element();
         }
-        let lines = blocks.into_iter().map(|block| match block {
-            Block::Heading(line) => div()
-                .font_weight(FontWeight::MEDIUM)
-                .child(line)
-                .into_any_element(),
-            Block::Text(line) => div().child(line).into_any_element(),
-            Block::Bullet(line) => h_flex()
-                .items_start()
-                .gap(space::SM)
-                .child(div().flex_none().child(text::NOTES_BULLET))
-                .child(div().flex_1().min_w_0().child(line))
-                .into_any_element(),
+        // Each line has a role and a name: plain text is invisible to a
+        // screen reader.
+        let lines = blocks.into_iter().enumerate().map(|(index, block)| {
+            let line = |role: Role, note: &str| {
+                h_flex()
+                    .id(("update-note", index))
+                    .role(role)
+                    .aria_label(note.to_string())
+                    .items_start()
+                    .gap(space::SM)
+            };
+            match block {
+                Block::Heading(note) => line(Role::Heading, &note)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(note),
+                Block::Text(note) => {
+                    line(Role::Paragraph, &note).child(div().flex_1().min_w_0().child(note))
+                }
+                Block::Bullet(note) => line(Role::ListItem, &note)
+                    .child(div().flex_none().child(text::NOTES_BULLET))
+                    .child(div().flex_1().min_w_0().child(note)),
+            }
         });
         v_flex()
             .gap(space::XS)
@@ -345,6 +361,9 @@ impl Render for UpdateView {
         };
         let help = |line: &'static str| {
             div()
+                .id(line)
+                .role(Role::Label)
+                .aria_value(line)
                 .text_color(palette.muted_foreground)
                 .child(line)
                 .into_any_element()

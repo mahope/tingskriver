@@ -65,11 +65,15 @@ and `meeting-proposals` (compare `docs/screenshots/moedeside-*.png`). `dictation
 shows four synthetic dictations (UTC times, compare
 `docs/screenshots/diktering-*.png`), `dictation-empty` the empty history
 (`diktering-tom-*.png`) and `dictation-probe` the unfolded "Test tastatur"
-fields. `about` (`Page::About`) is the About dialog over the home screen, and
-`update-available` the update dialog with a downloaded update (`0.0.1-test`).
+fields. `about` (`Page::About`) is the About dialog over the home screen.
+The updater's states (#170, version `0.0.1-test`) are `update-none` and
+`update-checking` in the About dialog, `update-available`, `update-downloading`,
+`update-ready`, `update-blocked` (by a recording) and `update-failed` in the
+update dialog, and `settings-updates` in Indstillinger.
 The settings page still contains the shell's current placeholders on
 the tabs that are not ported yet; new populated views need
-corresponding fixtures when they are implemented. This does not test interaction, keyboard input or UIA.
+corresponding fixtures when they are implemented. The update dialog is also
+operated with Tab, Enter and Escape; no other interaction and no UIA is tested.
 The fixture version is `0.0.0-test`; ordinary release version bumps therefore
 do not invalidate every image, while the production app shows its real version.
 
@@ -97,6 +101,11 @@ cargo test --locked -p tingskriver-app --features screenshot-tests --test screen
 cargo test --locked -p tingskriver-app --features screenshot-tests --test screenshots
 git diff --stat -- crates/tingskriver-app/tests/golden
 ```
+
+While you work, `TINGSKRIVER_SCREENSHOT_ONLY=update,about` renders only the
+scenarios whose names start with those words, and
+`TINGSKRIVER_SCREENSHOT_SHARD=1/3` one third of them. Run the parts at the same
+time with a `TINGSKRIVER_SCREENSHOT_OUTPUT` each. CI sets neither and checks all.
 
 Inspect the changed PNGs and commit them with the UI change. CI never updates
 references automatically. A new page automatically requires two new goldens;

@@ -7,7 +7,7 @@ GPUI-appen: skallen, navigation og skærme. Skallens status og GPUI-versionslås
 - Vindue, sidebjælke, temaer (lys og mørk), skrifttyper, vinduesplacering, `--hidden` og enkeltinstans.
 - Skærme og navigation, bygget med `gpui` og `gpui-component`.
 - Opstart af databasen i baggrunden og fejlsiden, hvis den ikke kan åbnes.
-- Opdateringskald til Velopack (`update.rs`) og nedbrudsrapport (`crash.rs`).
+- Opdateringskald til Velopack (`update.rs`) og visningen af dem (`update_dialog.rs`, `pages/settings_updates.rs`); regler og tilstande ligger i `tingskriver_core::updates` og nedbrudsrapport (`crash.rs`).
 
 ## Ejer ikke
 

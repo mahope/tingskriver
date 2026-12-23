@@ -114,6 +114,7 @@ installing the previous version and checking that the public feed offers the
 new one. After promotion, `update-smoke` installs the highest lower published
 version in the same channel on a clean Windows runner and runs the existing
 installer smoke script. It requires the predecessor's anonymous GitHub updater
+(told to download by `TINGSKRIVER_UPDATE_DOWNLOAD=1`; older versions do it by themselves)
 to log `ReadyAtRestart` for exactly the new version within ten minutes, then
 skips current-version hook, diagnose and uninstall requirements using
 `-PreviousVersion`. Failed checks retry with exponential backoff (15–120 s),
