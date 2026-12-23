@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use tingskriver_core::strings;
+
 /// Releases and the update feed (`releases.win.json` on each release).
 pub const REPO_URL: &str = "https://github.com/mahope/tingskriver";
 
@@ -92,6 +94,8 @@ pub enum UpdateStatus {
     Unavailable,
     /// Not an installed copy, or updates are off.
     Inactive,
+    /// This copy updates itself, but the first check has not run yet.
+    NotChecked,
     Checking,
     UpToDate,
     /// The feed had no release of this app. On GitHub that also happens when
@@ -114,25 +118,15 @@ impl UpdateStatus {
     /// Danish text for a settings or about page.
     pub fn label(&self) -> String {
         match self {
-            UpdateStatus::Unavailable => {
-                tingskriver_core::strings::ABOUT_UPDATES_UNAVAILABLE.to_string()
-            }
-            UpdateStatus::Inactive => {
-                "Automatisk opdatering er slået fra for denne kopi.".to_string()
-            }
-            UpdateStatus::Checking => "Søger efter opdateringer …".to_string(),
-            UpdateStatus::UpToDate => "Du har den nyeste version.".to_string(),
-            UpdateStatus::NoReleaseFound => {
-                "Fandt ingen udgivelser at opdatere fra. Tingskriver prøver igen senere."
-                    .to_string()
-            }
-            UpdateStatus::Downloading { version } => format!("Henter version {version} …"),
-            UpdateStatus::ReadyAtRestart { version } => {
-                format!("Version {version} er klar og installeres, næste gang Tingskriver starter.")
-            }
-            UpdateStatus::Failed { .. } => {
-                "Kunne ikke søge efter opdateringer. Tingskriver prøver igen senere.".to_string()
-            }
+            UpdateStatus::Unavailable => strings::ABOUT_UPDATES_UNAVAILABLE.to_string(),
+            UpdateStatus::Inactive => strings::UPDATE_STATUS_INACTIVE.to_string(),
+            UpdateStatus::NotChecked => strings::UPDATE_STATUS_NOT_CHECKED.to_string(),
+            UpdateStatus::Checking => strings::UPDATE_STATUS_CHECKING.to_string(),
+            UpdateStatus::UpToDate => strings::UPDATE_STATUS_LATEST.to_string(),
+            UpdateStatus::NoReleaseFound => strings::UPDATE_STATUS_NO_RELEASE.to_string(),
+            UpdateStatus::Downloading { version } => strings::update_status_downloading(version),
+            UpdateStatus::ReadyAtRestart { version } => strings::update_status_ready(version),
+            UpdateStatus::Failed { .. } => strings::UPDATE_STATUS_FAILED.to_string(),
         }
     }
 
@@ -275,6 +269,9 @@ pub fn start_background_checks() {
         return;
     }
     log::info!("update: checking {feed:?}");
+    // Until the first check, after FIRST_CHECK_DELAY, the default would say
+    // that updates are off.
+    set_status(UpdateStatus::NotChecked);
     let spawned = std::thread::Builder::new()
         .name("tingskriver-update".to_string())
         .spawn(move || {
@@ -493,6 +490,13 @@ mod tests {
         assert!(!should_apply_pending(true, false, false));
         assert!(!should_apply_pending(false, true, false));
         assert!(!should_apply_pending(true, true, true));
+    }
+
+    #[test]
+    fn waiting_for_the_first_check_does_not_say_updates_are_off() {
+        let waiting = UpdateStatus::NotChecked;
+        assert_eq!(waiting.label(), strings::UPDATE_STATUS_NOT_CHECKED);
+        assert!(waiting.next_check().is_some());
     }
 
     #[test]

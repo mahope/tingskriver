@@ -10,14 +10,18 @@
 //!
 //! `Page::About` (`--page om`, the tray's "Om") is not a screen of its own:
 //! the shell opens this dialog over the screen below it.
+//!
+//! Static text uses `gpui::text!` (or `Text::new` in loops): plain strings
+//! have no ID and are left out of the accessibility tree, so Narrator could
+//! not read the version or the licences.
 
 use std::cell::Cell;
 use std::ops::Range;
 
 use gpui::{
-    div, prelude::*, px, relative, svg, AnyElement, App, Context, Entity, FocusHandle, FontWeight,
-    HighlightStyle, InteractiveText, Role, ScrollHandle, SharedString, StyledText, UnderlineStyle,
-    Window,
+    div, prelude::*, px, relative, svg, text, AnyElement, App, Bounds, Context, Entity,
+    FocusHandle, FontWeight, HighlightStyle, InteractiveText, KeyBinding, NoAction, Pixels, Role,
+    ScrollHandle, SharedString, StyledText, Text, UnderlineStyle, Window,
 };
 use gpui_component::{
     dialog::DialogFooter, h_flex, notification::Notification, v_flex, Icon, WindowExt,
@@ -39,12 +43,53 @@ const CONTACT_URL: &str = "https://mahoje.dk";
 /// How often the "Opdatering klar" notice looks at the background updater.
 const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The key context of the dialog's content.
+const KEY_CONTEXT: &str = "AboutDialog";
+
+/// A dialog binds Enter to "confirm and close" for everything inside it.
+/// Leave Enter to the focused button, link or section header instead.
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("enter", NoAction, Some(KEY_CONTEXT))]);
+}
+
+/// The tab stops of the dialog's content, in order; the documents follow.
+/// `reveal` scrolls the focused one into view.
+mod stop {
+    pub const CHECK: usize = 0;
+    pub const WEBSITE: usize = 1;
+    pub const GITHUB: usize = 2;
+    pub const BUILD: usize = 3;
+    pub const COPY: usize = 4;
+    pub const LEGAL: usize = 5;
+    pub const PRIVACY: usize = 6;
+    pub const CONTACT: usize = 7;
+    pub const DOCUMENTS: usize = 8;
+}
+
+/// How far to move the content of a scroll area so that `area` is inside
+/// `view` (both top to bottom). The top wins when it does not fit.
+fn reveal_shift(area: Range<Pixels>, view: Range<Pixels>) -> Pixels {
+    if area.start < view.start || area.end - area.start > view.end - view.start {
+        view.start - area.start
+    } else if area.end > view.end {
+        view.end - area.end
+    } else {
+        px(0.)
+    }
+}
+
 /// The state of the About dialog. It lives as long as the window, so a
 /// diagnostics copy that finishes after the dialog closed has somewhere to
 /// report to.
 pub(crate) struct AboutView {
     model: Entity<AppModel>,
-    check_focus: FocusHandle,
+    /// One per tab stop (`stop`).
+    stops: Vec<FocusHandle>,
+    /// The focused stop that has been scrolled into view, so that scrolling
+    /// with the mouse afterwards is left alone.
+    revealed: Option<usize>,
+    scroll: ScrollHandle,
+    documents: &'static [(&'static str, &'static str)],
     document_scroll: Vec<ScrollHandle>,
     diagnosis_status: Option<&'static str>,
     checking: bool,
@@ -58,7 +103,12 @@ impl AboutView {
     pub(crate) fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         AboutView {
             model,
-            check_focus: cx.focus_handle(),
+            stops: (0..stop::DOCUMENTS + crate::about::DOCUMENTS.len())
+                .map(|_| cx.focus_handle().tab_stop(true).tab_index(0))
+                .collect(),
+            revealed: None,
+            scroll: ScrollHandle::new(),
+            documents: crate::about::DOCUMENTS,
             document_scroll: crate::about::DOCUMENTS
                 .iter()
                 .map(|_| ScrollHandle::new())
@@ -68,6 +118,69 @@ impl AboutView {
             ready_version: None,
             build_open: false,
             legal_open: false,
+        }
+    }
+
+    /// Unfold one section and scroll to it, for the reference images. The
+    /// documents are fixed text, so the images do not change with them.
+    #[cfg(feature = "screenshot-tests")]
+    pub(crate) fn unfold_fixture(&mut self, legal: bool) {
+        self.documents = &[
+            (strings::ABOUT_LICENSE, "Syntetisk licenstekst."),
+            (
+                strings::ABOUT_THIRD_PARTY,
+                "Syntetiske tredjepartslicenser.",
+            ),
+            (strings::ABOUT_NOTICE, "Syntetisk attribution."),
+            (strings::ABOUT_PRIVACY, "Syntetisk privatlivspolitik."),
+        ];
+        // Keep the section in view although the first button has focus.
+        self.revealed = Some(stop::CHECK);
+        self.build_open = !legal;
+        self.legal_open = legal;
+        // The sections come after the hero, the features and the footer.
+        self.scroll.scroll_to_top_of_item(3);
+    }
+
+    #[cfg(feature = "screenshot-tests")]
+    pub(crate) fn build_open(&self) -> bool {
+        self.build_open
+    }
+
+    /// Scroll the block whose children were laid out into view when one of
+    /// its `stops` gets the focus. GPUI moves the focus but does not scroll,
+    /// and most of this dialog is below the fold.
+    fn reveal(
+        &self,
+        stops: Range<usize>,
+        cx: &Context<Self>,
+    ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
+        let view = cx.weak_entity();
+        move |children, window, cx| {
+            let _ = view.update(cx, |this, _| {
+                let focused = stops.clone().find(|i| this.stops[*i].is_focused(window));
+                let area = children.iter().copied().reduce(|a, b| a.union(&b));
+                let (Some(focused), Some(area)) = (focused, area) else {
+                    return;
+                };
+                if this.revealed == Some(focused) {
+                    return;
+                }
+                this.revealed = Some(focused);
+                let view = this.scroll.bounds();
+                let area = area.top() - space::MD..area.bottom() + space::MD;
+                let shift = reveal_shift(area, view.top()..view.bottom());
+                if shift == px(0.) {
+                    return;
+                }
+                let scroll = this.scroll.clone();
+                window.on_next_frame(move |window, _| {
+                    let mut offset = scroll.offset();
+                    offset.y = (offset.y + shift).clamp(-scroll.max_offset().y, px(0.));
+                    scroll.set_offset(offset);
+                    window.refresh();
+                });
+            });
         }
     }
 
@@ -138,6 +251,7 @@ impl AboutView {
         let palette = palette(cx);
         let version = self.model.read(cx).display_version;
         v_flex()
+            .on_children_prepainted(self.reveal(stop::CHECK..stop::WEBSITE, cx))
             .items_center()
             .text_center()
             .child(
@@ -153,18 +267,18 @@ impl AboutView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(typography::XL)
                     .line_height(relative(typography::LINE_HEIGHT_TIGHT))
-                    .child(strings::APP_NAME),
+                    .child(text!(strings::APP_NAME)),
             )
             .child(
                 div()
                     .text_color(palette.muted_foreground)
-                    .child(strings::version(version)),
+                    .child(text!(strings::version(version))),
             )
-            .child(div().mt(space::SM).child(strings::ABOUT_TAGLINE))
+            .child(div().mt(space::SM).child(text!(strings::ABOUT_TAGLINE)))
             .child(
                 div().mt(space::LG).child(
                     controls::button("about-check-updates", Variant::Outline)
-                        .track_focus(&self.check_focus)
+                        .track_focus(&self.stops[stop::CHECK])
                         .self_center()
                         .when(!self.checking, |button| {
                             button.icon(Icon::from(IconName::CircleCheckBig).size(icon_size::SM))
@@ -181,13 +295,15 @@ impl AboutView {
                 ),
             )
             .when_some(self.ready_version.clone(), |hero, version| {
+                let line = strings::update_ready_line(&version);
                 hero.child(
                     div()
                         .id("about-update-ready")
                         .role(Role::Status)
+                        .aria_label(line.clone())
                         .mt(space::SM)
                         .text_color(palette.primary)
-                        .child(strings::update_ready_line(&version)),
+                        .child(line),
                 )
             })
             .into_any_element()
@@ -210,18 +326,26 @@ impl AboutView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(typography::MD)
                     .line_height(relative(typography::LINE_HEIGHT_TIGHT))
-                    .child(strings::ABOUT_DIFFERENT),
+                    .child(text!(strings::ABOUT_DIFFERENT)),
             )
-            .children(pairs.into_iter().map(|(term, text)| {
+            .children(pairs.into_iter().enumerate().map(|(index, (term, body))| {
                 v_flex()
-                    .child(div().font_weight(FontWeight::MEDIUM).child(term))
-                    .child(div().text_color(palette.muted_foreground).child(text))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(Text::new(("about-term", index).into(), term.into())),
+                    )
+                    .child(
+                        div()
+                            .text_color(palette.muted_foreground)
+                            .child(Text::new(("about-term-text", index).into(), body.into())),
+                    )
             }))
             .into_any_element()
     }
 
     /// The open source note and the links (`About.tsx:115-124`).
-    fn footer(&self, cx: &App) -> AnyElement {
+    fn footer(&self, cx: &Context<Self>) -> AnyElement {
         let palette = palette(cx);
         let text = strings::ABOUT_OPEN_SOURCE;
         let notice: Option<Range<usize>> = text
@@ -243,6 +367,7 @@ impl AboutView {
             cx.open_url(NOTICE_URL)
         });
         v_flex()
+            .on_children_prepainted(self.reveal(stop::WEBSITE..stop::BUILD, cx))
             .items_center()
             .text_center()
             .gap(space::XS)
@@ -259,6 +384,7 @@ impl AboutView {
                         "about-website",
                         strings::ABOUT_WEBSITE,
                         WEBSITE_URL,
+                        &self.stops[stop::WEBSITE],
                         cx,
                     ))
                     .child(strings::ABOUT_LINK_SEPARATOR)
@@ -266,6 +392,7 @@ impl AboutView {
                         "about-github",
                         strings::ABOUT_GITHUB,
                         crate::update::REPO_URL,
+                        &self.stops[stop::GITHUB],
                         cx,
                     )),
             )
@@ -277,15 +404,17 @@ impl AboutView {
         &self,
         id: &'static str,
         title: &'static str,
+        stop: usize,
         open: bool,
         toggle: fn(&mut Self),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = palette(cx);
         h_flex()
+            .on_children_prepainted(self.reveal(stop..stop + 1, cx))
             .id(id)
             .role(Role::Button)
-            .tab_index(0)
+            .track_focus(&self.stops[stop])
             .aria_label(title)
             .aria_expanded(open)
             .min_h(layout::CONTROL_HEIGHT)
@@ -325,25 +454,31 @@ impl AboutView {
             .clone()
             .unwrap_or_else(crate::about::metadata);
         v_flex()
+            .on_children_prepainted(self.reveal(stop::COPY..stop::LEGAL, cx))
             .gap(space::MD)
             .px(space::SM)
             .pb(space::SM)
-            .child(div().text_color(palette.muted_foreground).child(metadata))
+            .child(
+                div()
+                    .text_color(palette.muted_foreground)
+                    .child(text!(metadata)),
+            )
             .child(
                 v_flex()
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(strings::ABOUT_UPDATES),
+                            .child(text!(strings::ABOUT_UPDATES)),
                     )
                     .child(
                         div()
                             .text_color(palette.muted_foreground)
-                            .child(crate::about::update_status().label()),
+                            .child(text!(crate::about::update_status().label())),
                     ),
             )
             .child(
                 controls::button("about-copy", Variant::Outline)
+                    .track_focus(&self.stops[stop::COPY])
                     .label(strings::ABOUT_COPY)
                     .loading(self.diagnosis_status == Some(strings::ABOUT_COPYING))
                     .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
@@ -353,6 +488,7 @@ impl AboutView {
                     div()
                         .id("about-copy-status")
                         .role(Role::Status)
+                        .aria_label(status)
                         .child(status),
                 )
             })
@@ -369,25 +505,30 @@ impl AboutView {
             .pb(space::SM)
             .child(
                 h_flex()
+                    .on_children_prepainted(self.reveal(stop::PRIVACY..stop::DOCUMENTS, cx))
                     .gap(space::SM)
                     .flex_wrap()
                     .child(
                         controls::small_button("about-privacy", Variant::Outline)
+                            .track_focus(&self.stops[stop::PRIVACY])
                             .label(strings::ABOUT_PRIVACY)
                             .on_click(|_, _, cx| cx.open_url(PRIVACY_URL)),
                     )
                     .child(
                         controls::small_button("about-contact", Variant::Outline)
+                            .track_focus(&self.stops[stop::CONTACT])
                             .label(strings::ABOUT_CONTACT)
                             .on_click(|_, _, cx| cx.open_url(CONTACT_URL)),
                     ),
             )
             .children(
-                crate::about::DOCUMENTS
+                self.documents
                     .iter()
                     .enumerate()
-                    .map(|(index, (title, text))| {
+                    .map(|(index, (title, body))| {
+                        let stop = stop::DOCUMENTS + index;
                         v_flex()
+                            .on_children_prepainted(self.reveal(stop..stop + 1, cx))
                             .gap(space::XS)
                             .child(div().font_weight(FontWeight::MEDIUM).child(*title))
                             .child(
@@ -426,10 +567,11 @@ impl AboutView {
                                             cx.notify();
                                         },
                                     ))
-                                    .tab_index(0)
+                                    .track_focus(&self.stops[stop])
+                                    .focus_visible(|style| style.border_color(palette.ring))
                                     .role(Role::Document)
                                     .aria_label(*title)
-                                    .child(text.to_string()),
+                                    .child(text!(*body)),
                             )
                     }),
             )
@@ -439,6 +581,9 @@ impl AboutView {
 
 impl Render for AboutView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.stops.iter().any(|stop| stop.is_focused(window)) {
+            self.revealed = None;
+        }
         let palette = palette(cx);
         let max_height = window.viewport_size().height * size::MAX_HEIGHT_FRACTION;
         let extras = v_flex()
@@ -449,6 +594,7 @@ impl Render for AboutView {
             .child(self.disclosure(
                 "about-build-toggle",
                 strings::ABOUT_BUILD_DETAILS,
+                stop::BUILD,
                 self.build_open,
                 |this| this.build_open = !this.build_open,
                 cx,
@@ -457,6 +603,7 @@ impl Render for AboutView {
             .child(self.disclosure(
                 "about-legal-toggle",
                 strings::ABOUT_LEGAL,
+                stop::LEGAL,
                 self.legal_open,
                 |this| this.legal_open = !this.legal_open,
                 cx,
@@ -464,10 +611,13 @@ impl Render for AboutView {
             .when(self.legal_open, |this| this.child(self.legal(cx)));
         v_flex()
             .id("about-dialog")
+            .key_context(KEY_CONTEXT)
+            .role(Role::Dialog)
             .aria_label(SharedString::from(strings::ABOUT_APP))
             .w_full()
             .max_h(max_height)
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .p(space::LG)
             .gap(space::XL)
             .font_family(typography::SANS)
@@ -486,13 +636,14 @@ fn footer_link(
     id: &'static str,
     label: &'static str,
     url: &'static str,
+    focus: &FocusHandle,
     cx: &App,
 ) -> impl IntoElement {
     let palette = palette(cx);
     div()
         .id(id)
         .role(Role::Link)
-        .tab_index(0)
+        .track_focus(focus)
         .aria_label(label)
         .underline()
         .rounded(theme::RADIUS_SM)
@@ -509,7 +660,7 @@ pub(crate) fn open_about(view: Entity<AboutView>, window: &mut Window, cx: &mut 
     if window.has_active_dialog(cx) {
         return;
     }
-    let focus = view.read(cx).check_focus.clone();
+    let focus = view.read(cx).stops[stop::CHECK].clone();
     let first = Cell::new(true);
     window.open_dialog(cx, move |dialog, window, cx| {
         if first.replace(false) {
@@ -590,13 +741,18 @@ pub(crate) fn open_update(
     window.open_dialog(cx, move |dialog, _, _| {
         let row = |label: &'static str, value: String, accent: bool| {
             h_flex()
+                .id(label)
                 .justify_between()
-                .child(div().text_color(palette.muted_foreground).child(label))
+                .child(
+                    div()
+                        .text_color(palette.muted_foreground)
+                        .child(text!(label)),
+                )
                 .child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
                         .when(accent, |this| this.text_color(palette.primary))
-                        .child(value),
+                        .child(text!(value)),
                 )
         };
         dialog
@@ -611,6 +767,9 @@ pub(crate) fn open_update(
             )
             .child(
                 v_flex()
+                    .id("update-dialog")
+                    .role(Role::Dialog)
+                    .aria_label(title)
                     .font_family(typography::SANS)
                     .text_size(typography::SM)
                     .line_height(relative(typography::LINE_HEIGHT))
@@ -620,7 +779,7 @@ pub(crate) fn open_update(
                     .child(
                         div()
                             .text_color(palette.muted_foreground)
-                            .child(detail.clone()),
+                            .child(text!(detail.clone())),
                     )
                     .when_some(new_version.clone(), |body, version| {
                         body.child(
@@ -635,7 +794,7 @@ pub(crate) fn open_update(
                             div()
                                 .text_center()
                                 .text_color(palette.muted_foreground)
-                                .child(strings::UPDATE_AT_RESTART),
+                                .child(text!(strings::UPDATE_AT_RESTART)),
                         )
                     })
                     .when_some(error.clone(), |body, error| {
@@ -643,6 +802,7 @@ pub(crate) fn open_update(
                             div()
                                 .id("update-error")
                                 .role(Role::Alert)
+                                .aria_label(error.clone())
                                 .p(space::MD)
                                 .rounded(theme::RADIUS_LG)
                                 .border_1()
@@ -741,6 +901,18 @@ mod tests {
             check_outcome(&UpdateStatus::NoReleaseFound),
             CheckOutcome::Message(UpdateStatus::NoReleaseFound.label())
         );
+    }
+
+    #[test]
+    fn a_focused_block_is_scrolled_just_into_view() {
+        let shift = |top: f32, bottom: f32| {
+            f32::from(reveal_shift(px(top)..px(bottom), px(100.)..px(500.)))
+        };
+        assert_eq!(shift(100., 500.), 0.);
+        assert_eq!(shift(480., 540.), -40.);
+        assert_eq!(shift(60., 90.), 40.);
+        // Taller than the dialog: show it from the top.
+        assert_eq!(shift(300., 900.), -200.);
     }
 
     #[test]

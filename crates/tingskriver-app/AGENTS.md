@@ -22,6 +22,8 @@ GPUI-appen: skallen, navigation og skærme. Skallens status og GPUI-versionslås
 - Der er én version af `gpui*` i `Cargo.lock`, og den matcher gpui-components egen lås. Opgradér kun GPUI sammen med gpui-component (`scripts/check-gpui-lock.py`).
 - Ny brugertekst er dansk med æøå og kommer fra `tingskriver_core::strings`.
 - Nye skærme har tastatur- og skærmlæserstøtte, lys og mørk tilstand, tom tilstand og fejltilstand.
+  - Tekst som `.child("…")` findes ikke i UIA-træet. Brug `gpui::text!` (`Text::new` i løkker), eller sæt `aria_label` på beholderen.
+  - En dialog lukker på Enter, også når en knap i den har fokus. Bind Enter til `NoAction` i indholdets egen `key_context`, og rul det fokuserede element ind i billedet (se `about_dialog`).
 - Ny eller ændret brugeradfærd kan ses og styres i appen (indstillinger, Om-siden, ændringslog).
 - Appen sender ingen data af sted uden brugerens valg. Ingen telemetri.
 

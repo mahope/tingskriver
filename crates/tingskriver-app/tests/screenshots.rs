@@ -126,6 +126,13 @@ fn fixtures() -> Vec<(String, Page, DbState, FixtureVariant)> {
         DbState::NotCreated,
         FixtureVariant::UpdateAvailable,
     ));
+    // The two folded sections of the About dialog.
+    for (name, variant) in [
+        ("about-build", FixtureVariant::AboutBuild),
+        ("about-legal", FixtureVariant::AboutLegal),
+    ] {
+        fixtures.push((name.into(), Page::About, DbState::NotCreated, variant));
+    }
     // The import dialog (ImportAudioDialog.tsx) with a file, importing, failed.
     for (name, variant) in [
         ("import-file", FixtureVariant::ImportFile),

@@ -193,6 +193,7 @@ impl Global for Globals {}
 
 pub fn init(model: Entity<AppModel>, cx: &mut App) {
     crate::pages::settings::load_appearance(&model, cx);
+    crate::about_dialog::init(cx);
     cx.set_global(Globals {
         model,
         main_window: None,
@@ -652,6 +653,10 @@ pub enum FixtureVariant {
     DictationProbe,
     /// The update dialog with a downloaded update over the home screen.
     UpdateAvailable,
+    /// The About dialog with "Byggeoplysninger og diagnose" unfolded.
+    AboutBuild,
+    /// The About dialog with "Licenser og privatliv" unfolded.
+    AboutLegal,
     /// "Gendan afbrudte møder" with two synthetic interrupted recordings.
     RecoveryDialog,
     /// The import dialog with a checked file and "Flere valg" open.
@@ -695,6 +700,12 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// Is "Byggeoplysninger og diagnose" in the About dialog unfolded?
+    #[cfg(feature = "screenshot-tests")]
+    pub fn about_build_open(&self, cx: &App) -> bool {
+        self.about.read(cx).build_open()
+    }
+
     /// Fixed shell state for raster tests, without opening a database,
     /// reading credentials, registering shortcuts or starting audio.
     #[cfg(feature = "screenshot-tests")]
@@ -807,6 +818,14 @@ impl Shell {
                 let view = shell.import.clone();
                 window.defer(cx, move |window, cx| {
                     view.update(cx, |view, cx| view.fixture(step, window, cx))
+                });
+            }
+            if matches!(
+                variant,
+                FixtureVariant::AboutBuild | FixtureVariant::AboutLegal
+            ) {
+                shell.about.update(cx, |about, _| {
+                    about.unfold_fixture(variant == FixtureVariant::AboutLegal)
                 });
             }
             if variant == FixtureVariant::UpdateAvailable {
@@ -1162,5 +1181,9 @@ mod tests {
         assert_eq!(Page::from_arg("møder"), Some(Page::Home));
         assert_eq!(Page::from_arg("måling"), Some(Page::Measurement));
         assert_eq!(Page::from_arg("assistent"), None);
+        // Every name core's validation lets through opens a page.
+        for name in tingskriver_core::cli::PAGES {
+            assert!(Page::from_arg(name).is_some(), "{name}");
+        }
     }
 }

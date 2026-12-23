@@ -2,10 +2,15 @@
 use crate::{fixtures, pixel_compare};
 
 use anyhow::{bail, Context, Result};
-use gpui::{prelude::*, px, size};
-use gpui_component::{Root, ThemeMode};
+use gpui::{prelude::*, px, size, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput};
+use gpui_component::{Root, ThemeMode, WindowExt};
 use std::{path::PathBuf, sync::Arc};
-use tingskriver_app::{assets, theme, ui::Shell};
+use tingskriver_app::{
+    assets,
+    startup::DbState,
+    theme,
+    ui::{FixtureVariant, Page, Shell},
+};
 
 type ContextType = gpui::HeadlessAppContext;
 
@@ -15,6 +20,58 @@ fn context() -> ContextType {
         Arc::new(assets::Assets),
         gpui_platform::current_headless_renderer,
     )
+}
+
+/// Tab to "Byggeoplysninger og diagnose" in the About dialog and press
+/// Enter. A dialog closes on Enter unless its content says otherwise.
+fn about_sections_open_with_enter(runtime: &tokio::runtime::Runtime) -> Result<()> {
+    let mut cx = context();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        assets::register_fonts(cx);
+        theme::apply(ThemeMode::Light, cx);
+    });
+    let mut shell = None;
+    let build = |window: &mut gpui::Window, cx: &mut gpui::App| {
+        let view = Shell::fixture(
+            Page::About,
+            DbState::NotCreated,
+            FixtureVariant::Plain,
+            runtime.handle().clone(),
+            window,
+            cx,
+        );
+        shell = Some(view.clone());
+        cx.new(|cx| Root::new(view, window, cx))
+    };
+    let window = cx.open_window(size(px(1100.0), px(760.0)), build)?;
+    cx.run_until_parked();
+    for key in ["", "tab", "tab", "tab", "enter"] {
+        if !key.is_empty() {
+            let keystroke = Keystroke::parse(key)?;
+            cx.update_window(window.into(), |_, window, cx| {
+                let down = KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                window.dispatch_event(PlatformInput::KeyDown(down), cx);
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+            })?;
+        }
+        cx.run_until_parked();
+        cx.update(|cx| crate::native::draw_frame(window.into(), cx))?;
+    }
+    let open = cx.update_window(window.into(), |_, window, cx| window.has_active_dialog(cx))?;
+    if !open {
+        bail!("Enter on a section of the About dialog closed the dialog");
+    }
+    let shell = shell.context("The window was built without a shell")?;
+    if !cx.update(|cx| shell.read(cx).about_build_open(cx)) {
+        bail!("Enter did not unfold the build details of the About dialog");
+    }
+    cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+    Ok(())
 }
 
 pub fn run() -> Result<()> {
@@ -37,6 +94,7 @@ pub fn run() -> Result<()> {
         std::fs::create_dir_all(&golden)?;
     }
     let runtime = tokio::runtime::Runtime::new()?;
+    about_sections_open_with_enter(&runtime)?;
     let mut failures = Vec::new();
     let mut light_images = std::collections::HashMap::new();
     // Page::ALL is also the navigation source, so new pages cannot silently

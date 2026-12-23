@@ -65,11 +65,15 @@ and `meeting-proposals` (compare `docs/screenshots/moedeside-*.png`). `dictation
 shows four synthetic dictations (UTC times, compare
 `docs/screenshots/diktering-*.png`), `dictation-empty` the empty history
 (`diktering-tom-*.png`) and `dictation-probe` the unfolded "Test tastatur"
-fields. `about` (`Page::About`) is the About dialog over the home screen, and
+fields. `about` (`Page::About`) is the About dialog over the home screen,
+`about-build` and `about-legal` the same dialog with one section unfolded (fixed
+build values and document texts), and
 `update-available` the update dialog with a downloaded update (`0.0.1-test`).
 The settings page still contains the shell's current placeholders on
 the tabs that are not ported yet; new populated views need
-corresponding fixtures when they are implemented. This does not test interaction, keyboard input or UIA.
+corresponding fixtures when they are implemented. This does not test interaction, keyboard input or UIA,
+except that the Linux run first checks that Enter on a section of the About
+dialog unfolds it and does not close the dialog.
 The fixture version is `0.0.0-test`; ordinary release version bumps therefore
 do not invalidate every image, while the production app shows its real version.
 

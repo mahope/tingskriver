@@ -1,5 +1,22 @@
 //! Command line of the app.
 
+/// The page names `--page` accepts, in any case: English and Danish. The app
+/// maps each of them to a page (`Page::from_arg`).
+pub const PAGES: [&str; 12] = [
+    "home",
+    "hjem",
+    "meetings",
+    "møder",
+    "dictation",
+    "diktering",
+    "settings",
+    "indstillinger",
+    "about",
+    "om",
+    "measurement",
+    "måling",
+];
+
 /// What the command line asks for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StartupArgs {
@@ -11,7 +28,7 @@ pub struct StartupArgs {
     /// `--valider-aflevering <mappe>`: check a delivery folder and exit.
     pub validate_delivery: Option<String>,
     pub json: bool,
-    /// `--page meetings|dictation|settings`: the page the window opens on
+    /// `--page <name>`, one of [`PAGES`]: the page the window opens on
     /// (manual tests and screenshots).
     pub page: Option<String>,
     /// Arguments rejected by validation before startup.
@@ -64,7 +81,7 @@ impl StartupArgs {
             || self
                 .page
                 .as_deref()
-                .is_some_and(|page| !matches!(page, "meetings" | "dictation" | "settings"))
+                .is_some_and(|page| !PAGES.contains(&page.to_lowercase().as_str()))
             || (self.command.is_some() && self.page.is_some())
         {
             Err(super::ExitCode::InvalidInput)
@@ -180,6 +197,17 @@ mod tests {
 
     #[test]
     fn page_can_be_chosen() {
+        for page in PAGES {
+            let args = StartupArgs::parse(["--page", page]);
+            assert!(args.validate().is_ok(), "{page}");
+        }
+        // The names in docs/kommandolinje.md.
+        for page in ["home", "about", "om", "måling", "Om"] {
+            assert!(
+                StartupArgs::parse(["--page", page]).validate().is_ok(),
+                "{page}"
+            );
+        }
         assert_eq!(
             StartupArgs::parse(["--page", "settings"]).page.as_deref(),
             Some("settings")

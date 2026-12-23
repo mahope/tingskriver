@@ -2,7 +2,7 @@
 
 #[path = "cli_startup.rs"]
 mod startup;
-pub use startup::StartupArgs;
+pub use startup::{StartupArgs, PAGES};
 
 pub const RECORDING_UNAVAILABLE: &str = "Mødeoptagelse er deaktiveret: optagestatus er ikke synlig i appen. Meeting recording is disabled: Recording status is not visible in the app.";
 
