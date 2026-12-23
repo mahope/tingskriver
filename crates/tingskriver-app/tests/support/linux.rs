@@ -31,8 +31,9 @@ fn about_sections_open_with_enter(runtime: &tokio::runtime::Runtime) -> Result<(
         assets::register_fonts(cx);
         theme::apply(ThemeMode::Light, cx);
     });
+    let mut shell = None;
     let build = |window: &mut gpui::Window, cx: &mut gpui::App| {
-        let shell = Shell::fixture(
+        let view = Shell::fixture(
             Page::About,
             DbState::NotCreated,
             FixtureVariant::Plain,
@@ -40,7 +41,8 @@ fn about_sections_open_with_enter(runtime: &tokio::runtime::Runtime) -> Result<(
             window,
             cx,
         );
-        cx.new(|cx| Root::new(shell, window, cx))
+        shell = Some(view.clone());
+        cx.new(|cx| Root::new(view, window, cx))
     };
     let window = cx.open_window(size(px(1100.0), px(760.0)), build)?;
     cx.run_until_parked();
@@ -63,6 +65,10 @@ fn about_sections_open_with_enter(runtime: &tokio::runtime::Runtime) -> Result<(
     let open = cx.update_window(window.into(), |_, window, cx| window.has_active_dialog(cx))?;
     if !open {
         bail!("Enter on a section of the About dialog closed the dialog");
+    }
+    let shell = shell.context("The window was built without a shell")?;
+    if !cx.update(|cx| shell.read(cx).about_build_open(cx)) {
+        bail!("Enter did not unfold the build details of the About dialog");
     }
     cx.update_window(window.into(), |_, window, _| window.remove_window())?;
     Ok(())

@@ -700,6 +700,12 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// Is "Byggeoplysninger og diagnose" in the About dialog unfolded?
+    #[cfg(feature = "screenshot-tests")]
+    pub fn about_build_open(&self, cx: &App) -> bool {
+        self.about.read(cx).build_open()
+    }
+
     /// Fixed shell state for raster tests, without opening a database,
     /// reading credentials, registering shortcuts or starting audio.
     #[cfg(feature = "screenshot-tests")]

@@ -256,15 +256,6 @@ pub fn check_now() -> UpdateStatus {
     status
 }
 
-/// The status before the first check. A copy that updates itself must not
-/// say that updates are off during [`FIRST_CHECK_DELAY`].
-fn initial_status(feed: Option<&Feed>) -> UpdateStatus {
-    match feed {
-        None | Some(Feed::Off) => UpdateStatus::Inactive,
-        Some(_) => UpdateStatus::NotChecked,
-    }
-}
-
 /// Look for updates in the background while the app runs.
 pub fn start_background_checks() {
     if installed_exe().is_none() {
@@ -278,7 +269,9 @@ pub fn start_background_checks() {
         return;
     }
     log::info!("update: checking {feed:?}");
-    set_status(initial_status(Some(&feed)));
+    // Until the first check, after FIRST_CHECK_DELAY, the default would say
+    // that updates are off.
+    set_status(UpdateStatus::NotChecked);
     let spawned = std::thread::Builder::new()
         .name("tingskriver-update".to_string())
         .spawn(move || {
@@ -500,14 +493,10 @@ mod tests {
     }
 
     #[test]
-    fn an_installed_copy_does_not_say_updates_are_off_before_the_first_check() {
-        let github = Feed::GitHub { prerelease: false };
-        let waiting = initial_status(Some(&github));
+    fn waiting_for_the_first_check_does_not_say_updates_are_off() {
+        let waiting = UpdateStatus::NotChecked;
         assert_eq!(waiting.label(), strings::UPDATE_STATUS_NOT_CHECKED);
         assert!(waiting.next_check().is_some());
-        // A copy without Velopack, or with the feed turned off.
-        assert_eq!(initial_status(None), UpdateStatus::Inactive);
-        assert_eq!(initial_status(Some(&Feed::Off)), UpdateStatus::Inactive);
     }
 
     #[test]

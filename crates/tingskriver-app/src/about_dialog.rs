@@ -142,6 +142,11 @@ impl AboutView {
         self.scroll.scroll_to_top_of_item(3);
     }
 
+    #[cfg(feature = "screenshot-tests")]
+    pub(crate) fn build_open(&self) -> bool {
+        self.build_open
+    }
+
     /// Scroll the block whose children were laid out into view when one of
     /// its `stops` gets the focus. GPUI moves the focus but does not scroll,
     /// and most of this dialog is below the fold.
@@ -736,13 +741,18 @@ pub(crate) fn open_update(
     window.open_dialog(cx, move |dialog, _, _| {
         let row = |label: &'static str, value: String, accent: bool| {
             h_flex()
+                .id(label)
                 .justify_between()
-                .child(div().text_color(palette.muted_foreground).child(label))
+                .child(
+                    div()
+                        .text_color(palette.muted_foreground)
+                        .child(text!(label)),
+                )
                 .child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
                         .when(accent, |this| this.text_color(palette.primary))
-                        .child(value),
+                        .child(text!(value)),
                 )
         };
         dialog
@@ -757,6 +767,9 @@ pub(crate) fn open_update(
             )
             .child(
                 v_flex()
+                    .id("update-dialog")
+                    .role(Role::Dialog)
+                    .aria_label(title)
                     .font_family(typography::SANS)
                     .text_size(typography::SM)
                     .line_height(relative(typography::LINE_HEIGHT))
@@ -766,7 +779,7 @@ pub(crate) fn open_update(
                     .child(
                         div()
                             .text_color(palette.muted_foreground)
-                            .child(detail.clone()),
+                            .child(text!(detail.clone())),
                     )
                     .when_some(new_version.clone(), |body, version| {
                         body.child(
@@ -781,7 +794,7 @@ pub(crate) fn open_update(
                             div()
                                 .text_center()
                                 .text_color(palette.muted_foreground)
-                                .child(strings::UPDATE_AT_RESTART),
+                                .child(text!(strings::UPDATE_AT_RESTART)),
                         )
                     })
                     .when_some(error.clone(), |body, error| {
@@ -789,6 +802,7 @@ pub(crate) fn open_update(
                             div()
                                 .id("update-error")
                                 .role(Role::Alert)
+                                .aria_label(error.clone())
                                 .p(space::MD)
                                 .rounded(theme::RADIUS_LG)
                                 .border_1()
