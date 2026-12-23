@@ -196,6 +196,88 @@ fn finished_work_under_the_update_dialog(runtime: &tokio::runtime::Handle) -> Re
     Ok(())
 }
 
+/// Regression (issue #170): with animations on, the update dialog that closes
+/// is drawn together with the one that replaces it. They shared a focus
+/// handle, so the new dialog lost the focus and no key reached it.
+fn update_dialog_keyboard_after_finished_work(runtime: &tokio::runtime::Handle) -> Result<()> {
+    use gpui_component::{dialog::ANIMATION_DURATION, WindowExt};
+    use tingskriver_app::ui::{self, FixtureUpdate, FixtureVariant, Page};
+    // The transitions follow the wall clock, so wait between the frames.
+    const WHOLE_TRANSITION: u32 = 12;
+    let pause = *ANIMATION_DURATION * 2 / WHOLE_TRANSITION;
+    let mut failures = Vec::new();
+    // A key while the old dialog is still leaving, and one after it is gone.
+    for (key, frames) in [
+        ("escape", 2),
+        ("enter", 2),
+        ("escape", WHOLE_TRANSITION),
+        ("enter", WHOLE_TRANSITION),
+    ] {
+        let mut cx = context();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(false);
+            assets::register_fonts(cx);
+            theme::apply(ThemeMode::Light, cx);
+        });
+        let window = cx.open_window(size(px(1100.0), px(760.0)), |window, cx| {
+            window.defer(cx, |window, cx| {
+                window.open_dialog(cx, |dialog, _, _| dialog.child("work"))
+            });
+            // "Luk" has the focus in this state, so Enter closes the dialog.
+            let shell = Shell::fixture(
+                Page::Home,
+                tingskriver_app::startup::DbState::NotCreated,
+                FixtureVariant::Update(FixtureUpdate::Blocked),
+                runtime.clone(),
+                window,
+                cx,
+            );
+            cx.new(|cx| Root::new(shell, window, cx))
+        })?;
+        let draw = |cx: &mut ContextType, frames: u32| -> Result<bool> {
+            for _ in 0..frames {
+                cx.run_until_parked();
+                cx.update(|cx| crate::native::draw_frame(window.into(), cx))?;
+                std::thread::sleep(pause);
+            }
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| window.has_active_dialog(cx))
+        };
+        if !draw(&mut cx, WHOLE_TRANSITION)? {
+            bail!("The update dialog did not open");
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            ui::close_finished_dialog(window, cx)
+        })?;
+        if !draw(&mut cx, frames)? {
+            bail!("The update dialog did not stay open");
+        }
+        let keystroke = gpui::Keystroke::parse(key)?;
+        cx.update_window(window.into(), |_, window, cx| {
+            let down = gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            window.dispatch_event(gpui::PlatformInput::KeyDown(down), cx);
+            let up = gpui::KeyUpEvent { keystroke };
+            window.dispatch_event(gpui::PlatformInput::KeyUp(up), cx);
+        })?;
+        if draw(&mut cx, 2)? {
+            failures.push(format!(
+                "{key} after {frames} frames does not close the update dialog"
+            ));
+        }
+        cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+    }
+    if !failures.is_empty() {
+        bail!("{}", failures.join("\n"));
+    }
+    println!("The update dialog works from the keyboard after finished work");
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let update = args == ["--update"];
@@ -229,6 +311,7 @@ pub fn run() -> Result<()> {
     if selected.iter().any(|name| name == "update-available") {
         update_dialog_keyboard(runtime.handle())?;
         finished_work_under_the_update_dialog(runtime.handle())?;
+        update_dialog_keyboard_after_finished_work(runtime.handle())?;
     }
     let mut light_images = std::collections::HashMap::new();
     // Page::ALL is also the navigation source, so new pages cannot silently

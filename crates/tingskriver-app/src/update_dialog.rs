@@ -59,7 +59,9 @@ impl UpdateModel {
 /// closed while the download goes on.
 pub(crate) struct UpdateView {
     model: Entity<AppModel>,
-    /// The button Enter presses: the way forward in each phase.
+    /// The button Enter presses: the way forward in each phase. Every dialog
+    /// gets its own handle: one that closes is drawn until its animation ends,
+    /// and would take the focus from a new dialog with the same handle.
     primary: FocusHandle,
     notes_scroll: ScrollHandle,
     open: bool,
@@ -138,11 +140,12 @@ impl UpdateView {
             return;
         }
         self.open = true;
+        let primary = cx.focus_handle();
+        self.primary = primary.clone();
         let view = cx.entity();
         window.defer(cx, move |window, cx| {
-            let focus = view.read(cx).primary.clone();
-            show_dialog(view, window, cx);
-            focus.focus(window, cx);
+            show_dialog(view, primary.clone(), window, cx);
+            primary.focus(window, cx);
         });
     }
 
@@ -162,7 +165,8 @@ impl UpdateView {
         }
     }
 
-    fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The buttons of the dialog whose way forward has the handle `primary`.
+    fn footer(&self, primary: &FocusHandle, cx: &mut Context<Self>) -> AnyElement {
         let phase = &self.model.read(cx).update.phase;
         let close = |label: &'static str| {
             controls::button("update-close", Variant::Outline)
@@ -171,7 +175,7 @@ impl UpdateView {
         };
         let forward = |id: &'static str, label: &'static str, act: fn()| {
             controls::button(id, Variant::Primary)
-                .track_focus(&self.primary)
+                .track_focus(primary)
                 .label(label)
                 .on_click(move |_, _, _| act())
         };
@@ -212,11 +216,11 @@ impl UpdateView {
                                 this.close(window, cx);
                             })),
                     )
-                    .child(close(text::CLOSE).track_focus(&self.primary))
+                    .child(close(text::CLOSE).track_focus(primary))
             }
             // The app is about to close by itself.
             Phase::Restarting(_) => footer,
-            _ => footer.child(close(text::CLOSE).track_focus(&self.primary)),
+            _ => footer.child(close(text::CLOSE).track_focus(primary)),
         };
         div()
             .key_context(controls::DIALOG_BUTTONS)
@@ -472,13 +476,18 @@ fn title(phase: &Phase, cx: &App) -> impl IntoElement {
         .child(crate::ui::section_title(title))
 }
 
-fn show_dialog(view: Entity<UpdateView>, window: &mut Window, cx: &mut App) {
+fn show_dialog(
+    view: Entity<UpdateView>,
+    primary: FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let title = {
             let phase = &view.read(cx).model.read(cx).update.phase;
             title(phase, cx).into_any_element()
         };
-        let footer = view.update(cx, |view, cx| view.footer(cx));
+        let footer = view.update(cx, |view, cx| view.footer(&primary, cx));
         let closed = view.clone();
         dialog
             .w(size::UPDATE_WIDTH)
