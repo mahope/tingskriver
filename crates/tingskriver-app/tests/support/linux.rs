@@ -113,6 +113,89 @@ fn update_dialog_keyboard(runtime: &tokio::runtime::Handle) -> Result<()> {
     Ok(())
 }
 
+/// Work in a dialog finishes by itself (an import, a recovery) while the update
+/// dialog lies on top: only the dialog of the work closes. A closed update
+/// dialog stays closed, and it can be opened again.
+fn finished_work_under_the_update_dialog(runtime: &tokio::runtime::Handle) -> Result<()> {
+    use gpui_component::WindowExt;
+    use std::{cell::Cell, rc::Rc};
+    use tingskriver_app::ui::{self, FixtureUpdate, FixtureVariant, Page};
+    for dismissed in [false, true] {
+        let mut cx = context();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(true);
+            assets::register_fonts(cx);
+            theme::apply(ThemeMode::Light, cx);
+        });
+        let work_drawn = Rc::new(Cell::new(false));
+        let drawn = work_drawn.clone();
+        let window = cx.open_window(size(px(1100.0), px(760.0)), |window, cx| {
+            // Deferred before the fixture defers the update dialog, which
+            // therefore ends up on top.
+            window.defer(cx, move |window, cx| {
+                window.open_dialog(cx, move |dialog, _, _| {
+                    drawn.set(true);
+                    dialog.child("work")
+                })
+            });
+            let shell = Shell::fixture(
+                Page::Home,
+                tingskriver_app::startup::DbState::NotCreated,
+                FixtureVariant::Update(FixtureUpdate::Blocked),
+                runtime.clone(),
+                window,
+                cx,
+            );
+            cx.new(|cx| Root::new(shell, window, cx))
+        })?;
+        // Is a dialog open, and is one of them the work?
+        let settle = |cx: &mut ContextType| -> Result<(bool, bool)> {
+            for _ in 0..2 {
+                cx.run_until_parked();
+                work_drawn.set(false);
+                cx.update(|cx| crate::native::draw_frame(window.into(), cx))?;
+            }
+            let open =
+                cx.update_window(window.into(), |_, window, cx| window.has_active_dialog(cx))?;
+            Ok((open, work_drawn.get()))
+        };
+        let expect = |step: &str, is: (bool, bool), should: (bool, bool)| {
+            if is != should {
+                bail!("{step} (dismissed: {dismissed}): (open, work) is {is:?}, not {should:?}");
+            }
+            Ok(())
+        };
+        expect("both open", settle(&mut cx)?, (true, true))?;
+        let press_escape = |cx: &mut ContextType| {
+            cx.update_window(window.into(), |_, window, cx| {
+                let down = gpui::KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse("escape")?,
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                window.dispatch_event(gpui::PlatformInput::KeyDown(down), cx);
+                anyhow::Ok(())
+            })?
+        };
+        if dismissed {
+            press_escape(&mut cx)?;
+            expect("update dialog closed", settle(&mut cx)?, (true, true))?;
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            ui::close_finished_dialog(window, cx)
+        })?;
+        expect("work finished", settle(&mut cx)?, (!dismissed, false))?;
+        if !dismissed {
+            press_escape(&mut cx)?;
+            expect("update dialog closed", settle(&mut cx)?, (false, false))?;
+        }
+        cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+    }
+    println!("Finished work leaves the update dialog open");
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let update = args == ["--update"];
@@ -145,6 +228,7 @@ pub fn run() -> Result<()> {
     let mut failures = Vec::new();
     if selected.iter().any(|name| name == "update-available") {
         update_dialog_keyboard(runtime.handle())?;
+        finished_work_under_the_update_dialog(runtime.handle())?;
     }
     let mut light_images = std::collections::HashMap::new();
     // Page::ALL is also the navigation source, so new pages cannot silently

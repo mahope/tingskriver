@@ -1856,6 +1856,7 @@ mod tests {
                 flow,
                 pending: CANCELLATION.begin(),
             };
+            assert!(!service.text_pending());
             service.next_ticket.store(1, Ordering::SeqCst);
             let mut settings = service.settings();
             settings.keep_audio = false;
@@ -1872,6 +1873,7 @@ mod tests {
             let running = service.run_processing(service.processing_token(), &turn, process);
             let changes = async {
                 backend.started.notified().await;
+                assert!(service.text_pending(), "the text is not inserted yet");
                 if interrupted {
                     let (tx, rx) = std::sync::mpsc::channel();
                     tx.send((ChordSignal::Interrupted, Instant::now(), None))
@@ -1891,11 +1893,40 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(*backend.inserted.lock().unwrap(), vec!["Test sentence"]);
+            drop(turn);
+            assert!(!service.text_pending());
             assert_eq!(
                 service.store.history(10).await.unwrap()[0].text,
                 "Test sentence"
             );
         }
+    }
+
+    /// An update may only restart the app when every dictation is done, also
+    /// when a later one finishes first.
+    #[tokio::test]
+    async fn text_is_pending_until_every_dictation_is_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = Service::open_for_test(
+            Arc::new(TestHost(dir.path().into())),
+            Arc::new(TestOverlay),
+            Arc::new(PendingBackend::default()),
+        )
+        .await
+        .unwrap();
+        let turn = || Turn {
+            service: service.clone(),
+            ticket: service.next_ticket.fetch_add(1, Ordering::SeqCst),
+            flow: Flow::new(service.states.clone(), None),
+            pending: CANCELLATION.begin(),
+        };
+        assert!(!service.text_pending());
+        let (first, second) = (turn(), turn());
+        assert!(service.text_pending());
+        drop(second);
+        assert!(service.text_pending());
+        drop(first);
+        assert!(!service.text_pending());
     }
 
     #[test]

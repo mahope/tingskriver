@@ -97,7 +97,9 @@ impl UpdateView {
         let found = phase.release().is_some();
         let checking = *phase == Phase::Checking;
         let drawn = std::mem::discriminant(phase);
-        if self.asked && !checking {
+        // Only a new phase answers the click; the model also changes for other
+        // reasons before the check has reached it.
+        if self.asked && !checking && self.drawn != drawn {
             self.asked = false;
             if found {
                 self.show(window, cx);
@@ -147,6 +149,17 @@ impl UpdateView {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
         window.close_dialog(cx);
+    }
+
+    /// Close the dialog of work that has finished by itself. This dialog may
+    /// lie on top of it (opened from the tray), and the window can only close
+    /// the topmost dialog or all of them: close all, and show this one again.
+    pub(crate) fn close_finished_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = std::mem::take(&mut self.open);
+        window.close_all_dialogs(cx);
+        if shown {
+            self.show(window, cx);
+        }
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {

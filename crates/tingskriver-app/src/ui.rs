@@ -489,11 +489,28 @@ pub(crate) fn notify_main_window(
     }
 }
 
-/// Close the dialog of the main window, if one is open (the import dialog
-/// when core says the import is done).
+/// [`close_finished_dialog`] in the main window, if it is open (the import
+/// dialog when core says the import is done).
 pub(crate) fn close_main_dialog(cx: &mut App) {
     if let Some(handle) = cx.global::<Globals>().main_window {
-        let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
+        let _ = handle.update(cx, |_, window, cx| close_finished_dialog(window, cx));
+    }
+}
+
+/// Close the dialog of work that finished by itself. The update dialog stays
+/// open if the user has it on the screen.
+pub fn close_finished_dialog(window: &mut Window, cx: &mut App) {
+    let shell = cx
+        .global::<Globals>()
+        .shell
+        .as_ref()
+        .and_then(|shell| shell.upgrade());
+    match shell {
+        Some(shell) => {
+            let update = shell.read(cx).update.clone();
+            update.update(cx, |update, cx| update.close_finished_work(window, cx));
+        }
+        None => window.close_dialog(cx),
     }
 }
 
@@ -803,6 +820,7 @@ impl Shell {
         );
         init(model, cx);
         let shell = cx.new(|cx| Shell::new(None, window, cx));
+        cx.global_mut::<Globals>().shell = Some(shell.downgrade());
         shell.update(cx, |shell, cx| {
             shell.measurement = cx.new(|cx| {
                 crate::measurement::MeasurementView::fixture(

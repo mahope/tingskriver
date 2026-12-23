@@ -163,7 +163,7 @@ impl RecoveryView {
                         if let Some(recorder) = recorder {
                             recorder.transcribe_in_background(restored.meeting_id.clone(), folder);
                         }
-                        window.close_dialog(cx);
+                        crate::ui::close_finished_dialog(window, cx);
                         window.push_notification(
                             Notification::success(restored_text(restored.audio.status))
                                 .title(strings::RECOVERY_RESTORED),
@@ -226,7 +226,7 @@ impl RecoveryView {
                             cx,
                         );
                         if this.recordings.is_empty() {
-                            window.close_dialog(cx);
+                            crate::ui::close_finished_dialog(window, cx);
                         }
                     }
                     other => {

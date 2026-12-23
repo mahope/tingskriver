@@ -135,6 +135,14 @@ impl UpdateSettings {
         std::fs::rename(&temp, data_dir.join(FILE)).map_err(fail)
     }
 
+    /// With the time of the last answer this process remembers, which counts
+    /// before the saved one: when the file cannot be written, the checks must
+    /// still keep to the user's interval.
+    pub fn with_last_check(mut self, remembered: Option<DateTime<Utc>>) -> Self {
+        self.last_check = remembered.or(self.last_check);
+        self
+    }
+
     /// How long until the next automatic check; `None`: never. `first` is
     /// true until this process has made one, `failed` after a check that got
     /// no answer.
@@ -259,6 +267,27 @@ mod tests {
                 Some(FIRST_CHECK_DELAY)
             );
         }
+    }
+
+    /// A full disk or a write-protected file must not mean a check a minute.
+    #[test]
+    fn a_check_that_could_not_be_saved_still_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the temporary file goes: every write fails.
+        std::fs::create_dir(dir.path().join(format!("{FILE}.tmp"))).unwrap();
+        assert!(UpdateSettings::note_check(dir.path(), at(0)).is_err());
+        // Nothing saved, an old time, and one from before the clock was set back.
+        for saved in [None, Some(at(-1000)), Some(at(5))] {
+            let next = settings(Frequency::Weekly, saved)
+                .with_last_check(Some(at(0)))
+                .next_check(at(1), false, false);
+            assert_eq!(next, Some((7 * 24 - 1) * HOUR));
+        }
+        // Nothing remembered: the saved time counts.
+        assert_eq!(
+            settings(Frequency::Daily, Some(at(-1))).with_last_check(None),
+            settings(Frequency::Daily, Some(at(-1)))
+        );
     }
 
     #[test]

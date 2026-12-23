@@ -191,6 +191,8 @@ struct Updater {
     data_dir: PathBuf,
     recorder: Arc<tingskriver_host::Recorder>,
     runtime: tokio::runtime::Handle,
+    /// The last check that got an answer, also when it could not be saved.
+    last_check: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
     /// The background thread sleeps on this; saving the settings wakes it.
     woken: Mutex<bool>,
     wake: Condvar,
@@ -231,6 +233,7 @@ pub fn start(
         data_dir,
         recorder,
         runtime,
+        last_check: Mutex::new(None),
         woken: Mutex::new(false),
         wake: Condvar::new(),
     });
@@ -296,6 +299,7 @@ pub fn change_settings(
     })?;
     if let Some(updater) = UPDATER.get() {
         if channel_changed {
+            updater.remember_check(None);
             updater.dispatch(Event::ChannelChanged);
         }
         *updater.woken.lock().unwrap_or_else(|e| e.into_inner()) = true;
@@ -435,6 +439,10 @@ impl Updater {
         })
     }
 
+    fn remember_check(&self, at: Option<chrono::DateTime<chrono::Utc>>) {
+        *self.last_check.lock().unwrap_or_else(|e| e.into_inner()) = at;
+    }
+
     fn feed(&self) -> Feed {
         let env = std::env::var(FEED_ENV).ok();
         Feed::choose(
@@ -445,9 +453,20 @@ impl Updater {
     }
 
     fn check(self: &Arc<Self>) {
-        let result = platform::check(&self.feed());
+        let mut feed = self.feed();
+        let result = loop {
+            let result = platform::check(&feed);
+            let now = self.feed();
+            if now == feed {
+                break result;
+            }
+            // The user chose another channel meanwhile: ask that one instead.
+            feed = now;
+        };
         if result.is_ok() {
-            if let Err(e) = UpdateSettings::note_check(&self.data_dir, chrono::Utc::now()) {
+            let now = chrono::Utc::now();
+            self.remember_check(Some(now));
+            if let Err(e) = UpdateSettings::note_check(&self.data_dir, now) {
                 log::warn!("update: could not note the check: {e}");
             }
         }
@@ -504,11 +523,19 @@ impl Updater {
         let download = std::env::var(DOWNLOAD_ENV).is_ok_and(|value| value == "1");
         let (mut first, mut failed) = (true, false);
         loop {
-            let due = self
-                .settings()
-                .next_check(chrono::Utc::now(), first, failed);
+            let remembered = *self.last_check.lock().unwrap_or_else(|e| e.into_inner());
+            let due = self.settings().with_last_check(remembered).next_check(
+                chrono::Utc::now(),
+                first,
+                failed,
+            );
             let long = due.is_none_or(|wait| wait > LONGEST_SLEEP);
-            if self.sleep(due.unwrap_or(LONGEST_SLEEP).min(LONGEST_SLEEP)) || long {
+            if self.sleep(due.unwrap_or(LONGEST_SLEEP).min(LONGEST_SLEEP)) {
+                // New choices: do not hold them back for an earlier failure.
+                failed = false;
+                continue;
+            }
+            if long {
                 continue;
             }
             // Read again right before the network: the user may have turned

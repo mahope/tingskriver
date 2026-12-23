@@ -25,10 +25,12 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
             open = false;
             continue;
         }
-        if let Some(rest) = line.strip_prefix('#') {
+        let marked = line.trim_start_matches('#');
+        let level = line.len() - marked.len();
+        // "#306" at the start of a wrapped line is text, not a heading.
+        if level > 0 && (marked.is_empty() || marked.starts_with(char::is_whitespace)) {
             open = false;
-            let level = 1 + rest.chars().take_while(|c| *c == '#').count();
-            let text = plain(rest.trim_start_matches('#'));
+            let text = plain(marked);
             if level > 1 && !text.is_empty() {
                 blocks.push(Block::Heading(text));
             }
@@ -95,6 +97,14 @@ mod tests {
                 Block::Bullet("Import af lyd (#306) på to linjer".into()),
                 Block::Bullet("Kør Setup.exe [igen".into()),
             ]
+        );
+    }
+
+    #[test]
+    fn an_issue_number_first_on_a_line_is_text() {
+        assert_eq!(
+            blocks("- Import af lyd, se\n  #306 og #307\n"),
+            [Block::Bullet("Import af lyd, se #306 og #307".into())]
         );
     }
 
