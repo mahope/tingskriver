@@ -73,7 +73,7 @@ The settings page still contains the shell's current placeholders on
 the tabs that are not ported yet; new populated views need
 corresponding fixtures when they are implemented. This does not test interaction, keyboard input or UIA,
 except that the Linux run first checks that Enter on a section of the About
-dialog does not close it.
+dialog unfolds it and does not close the dialog.
 The fixture version is `0.0.0-test`; ordinary release version bumps therefore
 do not invalidate every image, while the production app shows its real version.
 
