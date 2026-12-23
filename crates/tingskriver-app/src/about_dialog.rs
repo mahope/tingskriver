@@ -10,14 +10,18 @@
 //!
 //! `Page::About` (`--page om`, the tray's "Om") is not a screen of its own:
 //! the shell opens this dialog over the screen below it.
+//!
+//! Static text uses `gpui::text!` (or `Text::new` in loops): plain strings
+//! have no ID and are left out of the accessibility tree, so Narrator could
+//! not read the version or the licences.
 
 use std::cell::Cell;
 use std::ops::Range;
 
 use gpui::{
-    div, prelude::*, px, relative, svg, AnyElement, App, Context, Entity, FocusHandle, FontWeight,
-    HighlightStyle, InteractiveText, Role, ScrollHandle, SharedString, StyledText, UnderlineStyle,
-    Window,
+    div, prelude::*, px, relative, svg, text, AnyElement, App, Context, Entity, FocusHandle,
+    FontWeight, HighlightStyle, InteractiveText, Role, ScrollHandle, SharedString, StyledText,
+    Text, UnderlineStyle, Window,
 };
 use gpui_component::{
     dialog::DialogFooter, h_flex, notification::Notification, v_flex, Icon, WindowExt,
@@ -45,6 +49,8 @@ const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) struct AboutView {
     model: Entity<AppModel>,
     check_focus: FocusHandle,
+    scroll: ScrollHandle,
+    documents: &'static [(&'static str, &'static str)],
     document_scroll: Vec<ScrollHandle>,
     diagnosis_status: Option<&'static str>,
     checking: bool,
@@ -59,6 +65,8 @@ impl AboutView {
         AboutView {
             model,
             check_focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            documents: crate::about::DOCUMENTS,
             document_scroll: crate::about::DOCUMENTS
                 .iter()
                 .map(|_| ScrollHandle::new())
@@ -69,6 +77,24 @@ impl AboutView {
             build_open: false,
             legal_open: false,
         }
+    }
+
+    /// Unfold one section and scroll to it, for the reference images. The
+    /// documents are fixed text, so the images do not change with them.
+    #[cfg(feature = "screenshot-tests")]
+    pub(crate) fn unfold_fixture(&mut self, legal: bool) {
+        self.documents = &[
+            (strings::ABOUT_LICENSE, "Syntetisk licenstekst."),
+            (
+                strings::ABOUT_THIRD_PARTY,
+                "Syntetiske tredjepartslicenser.",
+            ),
+            (strings::ABOUT_NOTICE, "Syntetisk attribution."),
+            (strings::ABOUT_PRIVACY, "Syntetisk privatlivspolitik."),
+        ];
+        self.build_open = !legal;
+        self.legal_open = legal;
+        self.scroll.scroll_to_bottom();
     }
 
     /// "Søg efter opdateringer" (`About.tsx` `handleCheckForUpdates`): a
@@ -153,14 +179,14 @@ impl AboutView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(typography::XL)
                     .line_height(relative(typography::LINE_HEIGHT_TIGHT))
-                    .child(strings::APP_NAME),
+                    .child(text!(strings::APP_NAME)),
             )
             .child(
                 div()
                     .text_color(palette.muted_foreground)
-                    .child(strings::version(version)),
+                    .child(text!(strings::version(version))),
             )
-            .child(div().mt(space::SM).child(strings::ABOUT_TAGLINE))
+            .child(div().mt(space::SM).child(text!(strings::ABOUT_TAGLINE)))
             .child(
                 div().mt(space::LG).child(
                     controls::button("about-check-updates", Variant::Outline)
@@ -181,13 +207,15 @@ impl AboutView {
                 ),
             )
             .when_some(self.ready_version.clone(), |hero, version| {
+                let line = strings::update_ready_line(&version);
                 hero.child(
                     div()
                         .id("about-update-ready")
                         .role(Role::Status)
+                        .aria_label(line.clone())
                         .mt(space::SM)
                         .text_color(palette.primary)
-                        .child(strings::update_ready_line(&version)),
+                        .child(line),
                 )
             })
             .into_any_element()
@@ -210,12 +238,20 @@ impl AboutView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(typography::MD)
                     .line_height(relative(typography::LINE_HEIGHT_TIGHT))
-                    .child(strings::ABOUT_DIFFERENT),
+                    .child(text!(strings::ABOUT_DIFFERENT)),
             )
-            .children(pairs.into_iter().map(|(term, text)| {
+            .children(pairs.into_iter().enumerate().map(|(index, (term, body))| {
                 v_flex()
-                    .child(div().font_weight(FontWeight::MEDIUM).child(term))
-                    .child(div().text_color(palette.muted_foreground).child(text))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(Text::new(("about-term", index).into(), term.into())),
+                    )
+                    .child(
+                        div()
+                            .text_color(palette.muted_foreground)
+                            .child(Text::new(("about-term-text", index).into(), body.into())),
+                    )
             }))
             .into_any_element()
     }
@@ -328,18 +364,22 @@ impl AboutView {
             .gap(space::MD)
             .px(space::SM)
             .pb(space::SM)
-            .child(div().text_color(palette.muted_foreground).child(metadata))
+            .child(
+                div()
+                    .text_color(palette.muted_foreground)
+                    .child(text!(metadata)),
+            )
             .child(
                 v_flex()
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(strings::ABOUT_UPDATES),
+                            .child(text!(strings::ABOUT_UPDATES)),
                     )
                     .child(
                         div()
                             .text_color(palette.muted_foreground)
-                            .child(crate::about::update_status().label()),
+                            .child(text!(crate::about::update_status().label())),
                     ),
             )
             .child(
@@ -353,6 +393,7 @@ impl AboutView {
                     div()
                         .id("about-copy-status")
                         .role(Role::Status)
+                        .aria_label(status)
                         .child(status),
                 )
             })
@@ -383,10 +424,10 @@ impl AboutView {
                     ),
             )
             .children(
-                crate::about::DOCUMENTS
+                self.documents
                     .iter()
                     .enumerate()
-                    .map(|(index, (title, text))| {
+                    .map(|(index, (title, body))| {
                         v_flex()
                             .gap(space::XS)
                             .child(div().font_weight(FontWeight::MEDIUM).child(*title))
@@ -429,7 +470,7 @@ impl AboutView {
                                     .tab_index(0)
                                     .role(Role::Document)
                                     .aria_label(*title)
-                                    .child(text.to_string()),
+                                    .child(text!(*body)),
                             )
                     }),
             )
@@ -464,10 +505,12 @@ impl Render for AboutView {
             .when(self.legal_open, |this| this.child(self.legal(cx)));
         v_flex()
             .id("about-dialog")
+            .role(Role::Dialog)
             .aria_label(SharedString::from(strings::ABOUT_APP))
             .w_full()
             .max_h(max_height)
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .p(space::LG)
             .gap(space::XL)
             .font_family(typography::SANS)

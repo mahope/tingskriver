@@ -652,6 +652,10 @@ pub enum FixtureVariant {
     DictationProbe,
     /// The update dialog with a downloaded update over the home screen.
     UpdateAvailable,
+    /// The About dialog with "Byggeoplysninger og diagnose" unfolded.
+    AboutBuild,
+    /// The About dialog with "Licenser og privatliv" unfolded.
+    AboutLegal,
     /// "Gendan afbrudte møder" with two synthetic interrupted recordings.
     RecoveryDialog,
     /// The import dialog with a checked file and "Flere valg" open.
@@ -807,6 +811,14 @@ impl Shell {
                 let view = shell.import.clone();
                 window.defer(cx, move |window, cx| {
                     view.update(cx, |view, cx| view.fixture(step, window, cx))
+                });
+            }
+            if matches!(
+                variant,
+                FixtureVariant::AboutBuild | FixtureVariant::AboutLegal
+            ) {
+                shell.about.update(cx, |about, _| {
+                    about.unfold_fixture(variant == FixtureVariant::AboutLegal)
                 });
             }
             if variant == FixtureVariant::UpdateAvailable {

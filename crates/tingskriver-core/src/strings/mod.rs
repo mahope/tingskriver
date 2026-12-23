@@ -65,6 +65,14 @@ catalogue! {
     UPDATE_NEW = "Ny version:";
     UPDATE_DETAILS = "Se detaljer";
     UPDATE_CLOSE = "Luk";
+    UPDATE_STATUS_INACTIVE = "Automatisk opdatering er slået fra for denne kopi.";
+    UPDATE_STATUS_NOT_CHECKED = "Tingskriver har ikke søgt efter opdateringer endnu.";
+    UPDATE_STATUS_CHECKING = "Søger efter opdateringer …";
+    UPDATE_STATUS_LATEST = "Du har den nyeste version.";
+    UPDATE_STATUS_NO_RELEASE = "Fandt ingen udgivelser at opdatere fra. Tingskriver prøver igen senere.";
+    UPDATE_STATUS_DOWNLOADING = "Henter version {value} …";
+    UPDATE_STATUS_READY = "Version {value} er klar og installeres, næste gang Tingskriver starter.";
+    UPDATE_STATUS_FAILED = "Kunne ikke søge efter opdateringer. Tingskriver prøver igen senere.";
     APP_NAME = "Tingskriver";
     MEETING_DELETE = "Slet";
     MEETING_NEW = "Ny optagelse";
@@ -610,6 +618,8 @@ parameterized! {
     version => VERSION;
     update_ready_line => UPDATE_READY_LINE;
     update_ready_detail => UPDATE_READY_DETAIL;
+    update_status_downloading => UPDATE_STATUS_DOWNLOADING;
+    update_status_ready => UPDATE_STATUS_READY;
     special_characters => SPECIAL;
     appearance_save_failed => APPEARANCE_SAVE_FAILED;
     appearance_load_failed => APPEARANCE_LOAD_FAILED;

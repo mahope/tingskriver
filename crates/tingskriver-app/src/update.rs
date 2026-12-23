@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use tingskriver_core::strings;
+
 /// Releases and the update feed (`releases.win.json` on each release).
 pub const REPO_URL: &str = "https://github.com/mahope/tingskriver";
 
@@ -92,6 +94,8 @@ pub enum UpdateStatus {
     Unavailable,
     /// Not an installed copy, or updates are off.
     Inactive,
+    /// This copy updates itself, but the first check has not run yet.
+    NotChecked,
     Checking,
     UpToDate,
     /// The feed had no release of this app. On GitHub that also happens when
@@ -114,25 +118,15 @@ impl UpdateStatus {
     /// Danish text for a settings or about page.
     pub fn label(&self) -> String {
         match self {
-            UpdateStatus::Unavailable => {
-                tingskriver_core::strings::ABOUT_UPDATES_UNAVAILABLE.to_string()
-            }
-            UpdateStatus::Inactive => {
-                "Automatisk opdatering er slået fra for denne kopi.".to_string()
-            }
-            UpdateStatus::Checking => "Søger efter opdateringer …".to_string(),
-            UpdateStatus::UpToDate => "Du har den nyeste version.".to_string(),
-            UpdateStatus::NoReleaseFound => {
-                "Fandt ingen udgivelser at opdatere fra. Tingskriver prøver igen senere."
-                    .to_string()
-            }
-            UpdateStatus::Downloading { version } => format!("Henter version {version} …"),
-            UpdateStatus::ReadyAtRestart { version } => {
-                format!("Version {version} er klar og installeres, næste gang Tingskriver starter.")
-            }
-            UpdateStatus::Failed { .. } => {
-                "Kunne ikke søge efter opdateringer. Tingskriver prøver igen senere.".to_string()
-            }
+            UpdateStatus::Unavailable => strings::ABOUT_UPDATES_UNAVAILABLE.to_string(),
+            UpdateStatus::Inactive => strings::UPDATE_STATUS_INACTIVE.to_string(),
+            UpdateStatus::NotChecked => strings::UPDATE_STATUS_NOT_CHECKED.to_string(),
+            UpdateStatus::Checking => strings::UPDATE_STATUS_CHECKING.to_string(),
+            UpdateStatus::UpToDate => strings::UPDATE_STATUS_LATEST.to_string(),
+            UpdateStatus::NoReleaseFound => strings::UPDATE_STATUS_NO_RELEASE.to_string(),
+            UpdateStatus::Downloading { version } => strings::update_status_downloading(version),
+            UpdateStatus::ReadyAtRestart { version } => strings::update_status_ready(version),
+            UpdateStatus::Failed { .. } => strings::UPDATE_STATUS_FAILED.to_string(),
         }
     }
 
@@ -262,6 +256,15 @@ pub fn check_now() -> UpdateStatus {
     status
 }
 
+/// The status before the first check. A copy that updates itself must not
+/// say that updates are off during [`FIRST_CHECK_DELAY`].
+fn initial_status(feed: Option<&Feed>) -> UpdateStatus {
+    match feed {
+        None | Some(Feed::Off) => UpdateStatus::Inactive,
+        Some(_) => UpdateStatus::NotChecked,
+    }
+}
+
 /// Look for updates in the background while the app runs.
 pub fn start_background_checks() {
     if installed_exe().is_none() {
@@ -275,6 +278,7 @@ pub fn start_background_checks() {
         return;
     }
     log::info!("update: checking {feed:?}");
+    set_status(initial_status(Some(&feed)));
     let spawned = std::thread::Builder::new()
         .name("tingskriver-update".to_string())
         .spawn(move || {
@@ -493,6 +497,17 @@ mod tests {
         assert!(!should_apply_pending(true, false, false));
         assert!(!should_apply_pending(false, true, false));
         assert!(!should_apply_pending(true, true, true));
+    }
+
+    #[test]
+    fn an_installed_copy_does_not_say_updates_are_off_before_the_first_check() {
+        let github = Feed::GitHub { prerelease: false };
+        let waiting = initial_status(Some(&github));
+        assert_eq!(waiting.label(), strings::UPDATE_STATUS_NOT_CHECKED);
+        assert!(waiting.next_check().is_some());
+        // A copy without Velopack, or with the feed turned off.
+        assert_eq!(initial_status(None), UpdateStatus::Inactive);
+        assert_eq!(initial_status(Some(&Feed::Off)), UpdateStatus::Inactive);
     }
 
     #[test]
