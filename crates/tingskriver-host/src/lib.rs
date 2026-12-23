@@ -45,7 +45,7 @@ use tokio::task::JoinHandle;
 
 pub use bridge::{Bridge, Event};
 pub use recorder::Recorder;
-pub use status::{Dictation, MenuEntry, Recording, TrayStatus};
+pub use status::{Dictation, MenuEntry, Recording, TrayStatus, TrayUpdate};
 use watch::{Probe, Shared, Wanted};
 
 /// What the app should do; the host does the rest itself.
@@ -54,6 +54,8 @@ pub enum Request {
     /// Show and focus the main window (tray click, "Åbn", shortcut).
     ShowWindow,
     ShowAbout,
+    /// Look for updates, or show the one that waits.
+    ShowUpdate,
     /// Start a meeting recording ("Ny optagelse").
     NewRecording,
     /// Open the assistant ("Spørg").
@@ -259,6 +261,15 @@ impl Host {
         false
     }
 
+    /// Where the app reports its updater, for the tray's menu and tooltip.
+    pub fn update_sink(&self) -> impl Fn(TrayUpdate) + Send + 'static {
+        let shared = self.shared.clone();
+        move |update| {
+            *shared.update.lock().unwrap_or_else(|e| e.into_inner()) = update;
+            shared.wake.notify_one();
+        }
+    }
+
     /// The `AppHost` core functions take.
     pub fn handle(&self) -> HostHandle {
         self.bridge.clone()
@@ -347,6 +358,7 @@ fn handle_trigger(
             Some(Request::Ask)
         }
         Trigger::Menu(MenuEntry::About) => Some(Request::ShowAbout),
+        Trigger::Menu(MenuEntry::Update) => Some(Request::ShowUpdate),
         Trigger::Shortcut(action @ (ShortcutAction::InsertLast | ShortcutAction::RerunLast)) => {
             let handle = handle.clone();
             runtime.spawn(async move {
@@ -562,6 +574,10 @@ mod tests {
         assert_eq!(
             run(Trigger::Menu(MenuEntry::About)),
             Some(Request::ShowAbout)
+        );
+        assert_eq!(
+            run(Trigger::Menu(MenuEntry::Update)),
+            Some(Request::ShowUpdate)
         );
         assert_eq!(run(Trigger::Menu(MenuEntry::Quit)), Some(Request::Quit));
         assert_eq!(run(Trigger::Menu(MenuEntry::Ask)), Some(Request::Ask));

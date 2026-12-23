@@ -15,7 +15,7 @@ use std::time::Duration;
 use tingskriver_core::shortcuts::{Conflict, ConflictKind, ShortcutSettings};
 use tokio::sync::Notify;
 
-use crate::status::{Dictation, Recording, TrayStatus};
+use crate::status::{Dictation, Recording, TrayStatus, TrayUpdate};
 
 /// How often the recording state is read. Together with the tray thread's
 /// message this keeps the icon change well inside 200 ms.
@@ -39,6 +39,8 @@ pub struct Shared {
     /// Problems from the last shortcut registration.
     pub shortcut_problems: Mutex<Vec<String>>,
     pub elevated: bool,
+    /// Where the app's updater is (`Host::update_sink`).
+    pub update: Mutex<TrayUpdate>,
 }
 
 impl Shared {
@@ -61,6 +63,7 @@ pub async fn read_status<P: Probe>(probe: &P, shared: &Shared) -> TrayStatus {
             .map(|p| p.clone())
             .unwrap_or_default(),
         elevated: shared.elevated,
+        update: shared.update.lock().map(|u| u.clone()).unwrap_or_default(),
     }
 }
 

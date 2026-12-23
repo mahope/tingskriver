@@ -60,6 +60,12 @@ pub fn is_dictating() -> bool {
     DICTATING.load(Ordering::Relaxed)
 }
 
+/// True while dictation listens or text it heard is still on its way to the
+/// user's window. The app must not close then (updates).
+pub fn is_busy() -> bool {
+    is_dictating() || get().is_ok_and(|service| service.text_pending())
+}
+
 pub fn get() -> Result<Arc<Service>, String> {
     SERVICE
         .get()
@@ -241,6 +247,14 @@ impl Service {
         }
         let scripts = super::text_hook::list_scripts(&dir).await;
         (dir.to_string_lossy().into_owned(), scripts)
+    }
+
+    /// Has a dictation taken a ticket without having inserted its text yet?
+    fn text_pending(&self) -> bool {
+        // Taken first: a ticket finished in between only makes this false.
+        let taken = self.next_ticket.load(Ordering::SeqCst);
+        let order = self.order.lock().unwrap_or_else(|e| e.into_inner());
+        order.next() < taken
     }
 
     pub fn shortcut_active(&self) -> bool {

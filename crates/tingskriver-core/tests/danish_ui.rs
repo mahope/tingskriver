@@ -25,11 +25,6 @@ const ALLOW: &[(&str, &str)] = &[
         "crash.rs",
         r#"{what}\n\n{log}\n\nVælg \"Prøv igen\" for at starte Tingskriver igen."#,
     ),
-    ("update.rs", "Henter version {version} …"),
-    (
-        "update.rs",
-        "Version {version} er klar og installeres, næste gang Tingskriver starter.",
-    ),
 ];
 
 fn forbidden(text: &str) -> bool {

@@ -16,7 +16,6 @@ catalogue! {
     ABOUT_BETA = "beta";
     ABOUT_PLATFORM = "Platform";
     ABOUT_UPDATES = "Opdateringer";
-    ABOUT_UPDATES_UNAVAILABLE = "Opdateringer er ikke aktiveret i denne build";
     ABOUT_COPYING = "Kopierer diagnoseoplysninger …";
     ABOUT_COPIED = "Diagnoseoplysningerne er kopieret.";
     ABOUT_COPY_FAILED = "Kunne ikke kopiere diagnoseoplysninger. Prøv igen.";
@@ -50,21 +49,7 @@ catalogue! {
     ABOUT_LINK_SEPARATOR = "·";
     ABOUT_BUILD_DETAILS = "Byggeoplysninger og diagnose";
     ABOUT_LEGAL = "Licenser og privatliv";
-    UPDATE_CHECK = "Søg efter opdateringer";
-    UPDATE_LATEST = "Du har den nyeste version";
-    UPDATE_CHECK_FAILED = "Kunne ikke søge efter opdateringer. Tjek din internetforbindelse og prøv igen.";
-    UPDATE_READY_LINE = "Opdatering klar: version {value}";
-    UPDATE_READY = "Opdatering klar";
-    UPDATE_READY_DETAIL = "Version {value} er hentet";
-    UPDATE_AT_RESTART = "Opdateringen installeres automatisk, næste gang Tingskriver starter.";
-    UPDATE_DOWNLOADING = "Henter opdatering";
-    UPDATE_DOWNLOADING_DETAIL = "Henter den nyeste version…";
-    UPDATE_FAILED = "Opdatering mislykkedes";
-    UPDATE_FAILED_DETAIL = "Noget gik galt under opdateringen";
-    UPDATE_CURRENT = "Nuværende version:";
-    UPDATE_NEW = "Ny version:";
     UPDATE_DETAILS = "Se detaljer";
-    UPDATE_CLOSE = "Luk";
     APP_NAME = "Tingskriver";
     MEETING_DELETE = "Slet";
     MEETING_NEW = "Ny optagelse";
@@ -608,8 +593,6 @@ parameterized! {
     measure_wer => MEASURE_WER;
     measure_ms => MEASURE_MS;
     version => VERSION;
-    update_ready_line => UPDATE_READY_LINE;
-    update_ready_detail => UPDATE_READY_DETAIL;
     special_characters => SPECIAL;
     appearance_save_failed => APPEARANCE_SAVE_FAILED;
     appearance_load_failed => APPEARANCE_LOAD_FAILED;
@@ -750,6 +733,8 @@ pub mod onboarding;
 /// The settings tabs Optagelser, Transskription, Opsummering and Beta
 /// (docs/design-paritet.md, Job 6).
 pub mod settings_tabs;
+/// Updates (issue #170).
+pub mod updates;
 
 #[cfg(test)]
 mod tests {

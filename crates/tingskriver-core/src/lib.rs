@@ -96,6 +96,7 @@ pub mod summary;
 pub mod transcript_merge;
 pub mod transcription_queue;
 pub mod vad_trim;
+pub mod updates;
 pub mod voiceprint;
 pub mod wer;
 pub mod whisper_engine;
