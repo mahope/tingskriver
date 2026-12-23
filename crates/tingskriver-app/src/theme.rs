@@ -222,6 +222,9 @@ pub mod icon_size {
 pub mod sidebar {
     use gpui::{px, Pixels};
 
+    /// The dot on Indstillinger while an update waits, and its distance
+    /// from the corner.
+    pub const UPDATE_DOT: Pixels = px(8.0);
     /// The logo mark next to the wordmark (`h-6 w-6`).
     pub const LOGO_MARK: Pixels = px(24.0);
     /// The logo mark in the collapsed column (`h-7 w-7`).
@@ -458,6 +461,10 @@ pub mod about_dialog {
     pub const ERROR_TINT: f32 = 0.1;
     /// Its border: `border-destructive/30`.
     pub const ERROR_BORDER: f32 = 0.3;
+    /// The release notes box of the update dialog: `max-h-40`.
+    pub const NOTES_MAX_HEIGHT: Pixels = px(160.0);
+    /// Its progress bar: `h-3`.
+    pub const PROGRESS_HEIGHT: Pixels = px(12.0);
     /// The underline of "NOTICE.md" in the footer note.
     pub const LINK_UNDERLINE: Pixels = px(1.0);
     /// One arrow-key step in a legal document.

@@ -11,7 +11,7 @@ pub mod native;
 use std::path::PathBuf;
 use tingskriver_app::{
     startup::{DbFailure, DbState},
-    ui::{FixtureMeeting, FixtureVariant, Page, SettingsTab},
+    ui::{FixtureMeeting, FixtureUpdate, FixtureVariant, Page, SettingsTab},
 };
 
 fn fixtures() -> Vec<(String, Page, DbState, FixtureVariant)> {
@@ -118,14 +118,26 @@ fn fixtures() -> Vec<(String, Page, DbState, FixtureVariant)> {
         DbState::NotCreated,
         FixtureVariant::DictationProbe,
     ));
-    // The update dialog over the home screen (UpdateDialog.tsx); "about"
-    // (Page::About) is the About dialog over the home screen.
-    fixtures.push((
-        "update-available".into(),
-        Page::Home,
-        DbState::NotCreated,
-        FixtureVariant::UpdateAvailable,
-    ));
+    // The updater (issue #170): in the About dialog, the update dialog
+    // (UpdateDialog.tsx) and Indstillinger. "about" (Page::About) is the
+    // About dialog before any check.
+    for (name, page, state) in [
+        ("update-none", Page::Home, FixtureUpdate::None),
+        ("update-checking", Page::Home, FixtureUpdate::Checking),
+        ("update-available", Page::Home, FixtureUpdate::Available),
+        ("update-downloading", Page::Home, FixtureUpdate::Downloading),
+        ("update-ready", Page::Home, FixtureUpdate::Ready),
+        ("update-blocked", Page::Home, FixtureUpdate::Blocked),
+        ("update-failed", Page::Home, FixtureUpdate::Failed),
+        ("settings-updates", Page::Settings, FixtureUpdate::Settings),
+    ] {
+        fixtures.push((
+            name.into(),
+            page,
+            DbState::NotCreated,
+            FixtureVariant::Update(state),
+        ));
+    }
     // The import dialog (ImportAudioDialog.tsx) with a file, importing, failed.
     for (name, variant) in [
         ("import-file", FixtureVariant::ImportFile),

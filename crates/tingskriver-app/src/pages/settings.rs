@@ -230,6 +230,8 @@ pub(crate) struct SettingsView {
     /// Where "Tilbage" goes: the last page shown before Indstillinger and
     /// the meeting open on it (`remember_return`).
     pub(crate) back: Option<(Page, Option<String>)>,
+    /// Scroll position of the open tab.
+    pub(crate) scroll: gpui::ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -286,6 +288,7 @@ impl SettingsView {
             dictation: super::settings_tabs::dictation::DictationTab::new(window, cx),
             recording: super::settings_tabs::recording::RecordingTab::new(window, cx),
             back: None,
+            scroll: gpui::ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -330,6 +333,7 @@ impl Shell {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
+            .track_scroll(&self.settings.scroll)
             .child(
                 v_flex()
                     .w_full()
@@ -608,6 +612,20 @@ impl Shell {
                 Some(subheading(strings::MCP_TITLE)),
                 Some(strings::MCP_PRIVACY),
                 self.mcp_settings(cx),
+                false,
+                cx,
+            ))
+            .child(settings_section(
+                "settings-updates",
+                Some(
+                    heading(
+                        tingskriver_core::strings::updates::SETTINGS_TITLE,
+                        Level::Section,
+                    )
+                    .into_any_element(),
+                ),
+                Some(tingskriver_core::strings::updates::SETTINGS_HELP),
+                self.update_settings(cx),
                 false,
                 cx,
             ))

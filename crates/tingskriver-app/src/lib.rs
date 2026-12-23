@@ -32,6 +32,7 @@ pub mod startup;
 pub mod theme;
 pub mod ui;
 pub mod update;
+mod update_dialog;
 pub mod window_state;
 
 use gpui::{App, AppContext, QuitMode};
@@ -126,7 +127,6 @@ pub fn run() {
     console::release();
     // Only the sole instance may replace the installed files.
     update::apply_pending_update(messages.is_some());
-    update::start_background_checks();
 
     // Tray, shortcuts and dictation, on their own threads. Only the first
     // instance gets here, so there is one keyboard hook per user; the one
@@ -176,6 +176,14 @@ pub fn run() {
             }
         });
         receiver
+    });
+    // After the host: an update must see a running recording.
+    let updates = host.as_ref().zip(startup::app_data_dir(std::env::var_os(
+        startup::DATA_DIR_ENV,
+    )));
+    let updates = updates.map(|(host, dir)| {
+        let listener = update::start(dir, host.recorder(), runtime.handle().clone());
+        (listener, host.update_sink())
     });
     let bridge = host.as_ref().map(|h| h.bridge().clone());
     // The meeting recorder: the recording screen draws its state.
@@ -279,9 +287,10 @@ pub fn run() {
                 .detach();
             }
             onboarding::init(model.clone(), onboarding_host, cx);
-            ui::init(model, cx);
-            // "Opdatering klar" when the background updater has a version.
-            about_dialog::watch_updates(cx);
+            ui::init(model.clone(), cx);
+            if let Some((listener, tray)) = updates {
+                update_dialog::follow(listener, tray, model, cx);
+            }
 
             if let Some(mut events) = events {
                 cx.spawn(async move |cx| {
@@ -328,6 +337,7 @@ pub fn run() {
                     while let Some(request) = requests.recv().await {
                         match request {
                             Request::ShowAbout => cx.update(ui::show_about),
+                            Request::ShowUpdate => cx.update(ui::show_update),
                             Request::ShowWindow => cx.update(ui::show_main_window),
                             // "Ny optagelse" from the tray or a shortcut
                             // starts the recording; the window shows it.

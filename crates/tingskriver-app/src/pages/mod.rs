@@ -9,3 +9,4 @@ pub(crate) mod meeting;
 pub(crate) mod settings;
 pub(crate) mod settings_delivery;
 pub(crate) mod settings_tabs;
+mod settings_updates;

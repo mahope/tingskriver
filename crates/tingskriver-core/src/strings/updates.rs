@@ -32,7 +32,7 @@ catalogue! {
     FAILED_UNCHANGED = "Tingskriver virker som før, og dine data er ikke ændret.";
     PROBLEM_OFFLINE = "Der er ingen forbindelse til GitHub. Tjek din internetforbindelse, og prøv igen.";
     PROBLEM_SERVER = "GitHub svarede med en fejl. Prøv igen om en times tid.";
-    PROBLEM_UNTRUSTED = "Den hentede fil passer ikke med udgivelsens signatur (kontrolsum), så den er ikke installeret. Prøv at hente den igen.";
+    PROBLEM_UNTRUSTED = "Den hentede fil er beskadiget eller ikke ægte (forkert kontrolsum), så den er ikke installeret. Prøv at hente den igen.";
     PROBLEM_ACCESS = "Windows gav ikke adgang til Tingskrivers programmappe. Tjek, om et antivirusprogram blokerer, og prøv igen.";
     PROBLEM_DISK = "Der er ikke plads på disken. Frigør plads, og prøv igen.";
     PROBLEM_OTHER = "Der opstod en uventet fejl. Detaljerne står i logfilen.";
@@ -41,7 +41,7 @@ catalogue! {
     BUSY_FINISHING = "Den seneste optagelse gøres færdig.";
     BUSY_IMPORT = "En import er i gang.";
     WAIT_DOWNLOAD = "Opdateringen hentes, når det er færdigt.";
-    WAIT_RESTART = "Tingskriver genstarter ikke imens. Du bliver spurgt igen, når det er færdigt.";
+    WAIT_RESTART = "Appen genstarter ikke imens. Du bliver spurgt igen, når det er færdigt.";
     ASK_RESTART = "Du kan genstarte nu og installere version {value}.";
     CURRENT = "Nuværende version:";
     NEW = "Ny version:";
@@ -135,6 +135,14 @@ pub fn blocked(action: Action, by: Activity) -> String {
         _ => WAIT_DOWNLOAD,
     };
     format!("{busy} {wait}")
+}
+
+pub fn available_line(version: &str) -> String {
+    fill(AVAILABLE_LINE, version)
+}
+
+pub fn ready_line(version: &str) -> String {
+    fill(READY_LINE, version)
 }
 
 pub fn ask_restart(version: &str) -> String {
