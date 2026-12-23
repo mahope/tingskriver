@@ -193,6 +193,7 @@ impl Global for Globals {}
 
 pub fn init(model: Entity<AppModel>, cx: &mut App) {
     crate::pages::settings::load_appearance(&model, cx);
+    crate::about_dialog::init(cx);
     cx.set_global(Globals {
         model,
         main_window: None,
@@ -1174,5 +1175,9 @@ mod tests {
         assert_eq!(Page::from_arg("møder"), Some(Page::Home));
         assert_eq!(Page::from_arg("måling"), Some(Page::Measurement));
         assert_eq!(Page::from_arg("assistent"), None);
+        // Every name core's validation lets through opens a page.
+        for name in tingskriver_core::cli::PAGES {
+            assert!(Page::from_arg(name).is_some(), "{name}");
+        }
     }
 }
