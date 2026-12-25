@@ -328,7 +328,8 @@ def decide(tags, cargo_version, published, changes_since_last_attempt, stray_bum
         raise RuntimeError(f"version {version} is already tagged; tags are never reused")
     # A stable version in Cargo.toml without its tag is a manual release in the making (the performance
     # sign-off may sit between the commit and the tag): do not publish pre-releases on top of it.
-    if not parse_version(cargo_version)[3] and TAG_PREFIX + cargo_version not in tags:
+    # A v* tag settles it too: the version then belongs to a Tauri release.
+    if not parse_version(cargo_version)[3] and cargo_version not in (version_from_tag(t) for t in tags):
         return "skip", "stable-pending", version, last_tag, last_published
     if last_tag is not None and changes_since_last_attempt == 0:
         if stray_bump:

@@ -16,7 +16,23 @@ permissions:
   contents: write
 
 jobs:
+  # The release becomes Latest and reaches every Tauri user as soon as it is
+  # built, so a wrong number must stop here (installer/README.md).
+  version:
+    name: Version is above every release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compare with the v* and app-v* tags
+        run: python3 scripts/check-tauri-release.py "$GITHUB_REF_NAME"
+
   windows:
+    needs: version
     uses: ./.github/workflows/windows-build.yml
     with:
       release: true
