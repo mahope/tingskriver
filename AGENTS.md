@@ -75,6 +75,7 @@ Kan en kontrol ikke køre (fx fordi du er på Linux og ændringen kun kan prøve
 - Repoet er offentligt: ingen hemmeligheder, personoplysninger eller private stier i kode, docs, commits eller skærmbilleder. Test kun med syntetiske data.
 - Ingen telemetri og ingen netværkskald, som brugeren ikke har bedt om eller slået til.
 - Brugertekst er dansk med æøå og står i `tingskriver_core::strings`.
+- En funktion er først færdig, når brugeren kan finde den: udfyld "Feature visibility" i PR-skabelonen ([CONTRIBUTING.md](CONTRIBUTING.md#feature-visibility)).
 - Versionsnummeret i `Cargo.toml` ejes af udgivelsesprocessen. Bump det ikke i en almindelig PR.
 
 ## graphify
