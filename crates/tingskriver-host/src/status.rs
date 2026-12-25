@@ -36,6 +36,8 @@ pub struct TrayStatus {
     pub shortcut_problems: Vec<String>,
     /// Tingskriver runs as administrator.
     pub elevated: bool,
+    /// Private mode is on.
+    pub private: bool,
 }
 
 /// The coloured dot on the tray icon.
@@ -52,6 +54,7 @@ pub enum IconState {
 pub enum MenuEntry {
     NewRecording,
     Dictate,
+    PrivateMode,
     Ask,
     Open,
     About,
@@ -64,6 +67,7 @@ impl MenuEntry {
         match self {
             Self::NewRecording => "tingskriver.new-recording",
             Self::Dictate => "tingskriver.dictate",
+            Self::PrivateMode => "tingskriver.private-mode",
             Self::Ask => "tingskriver.ask",
             Self::Open => "tingskriver.open",
             Self::About => "tingskriver.about",
@@ -72,9 +76,10 @@ impl MenuEntry {
     }
 
     /// Menu order; a separator goes before `Open`.
-    pub const ALL: [MenuEntry; 6] = [
+    pub const ALL: [MenuEntry; 7] = [
         MenuEntry::NewRecording,
         MenuEntry::Dictate,
+        MenuEntry::PrivateMode,
         MenuEntry::Ask,
         MenuEntry::Open,
         MenuEntry::About,
@@ -128,6 +133,14 @@ impl TrayStatus {
             }
             (Recording::Idle, _) => "Tingskriver".to_string(),
         };
+        let headline = if self.private {
+            format!(
+                "{headline}\n{}",
+                tingskriver_core::strings::privacy::TRAY_PRIVATE_TOOLTIP
+            )
+        } else {
+            headline
+        };
         let text = match self.problem() {
             Some(problem) => format!("{headline}\n{problem}"),
             None => headline,
@@ -154,6 +167,14 @@ impl TrayStatus {
                 }
                 _ => label("Diktér", false),
             },
+            MenuEntry::PrivateMode => label(
+                if self.private {
+                    tingskriver_core::strings::privacy::TRAY_PRIVATE_OFF
+                } else {
+                    tingskriver_core::strings::privacy::TRAY_PRIVATE_ON
+                },
+                true,
+            ),
             MenuEntry::Ask => label("Spørg (kommer senere)", false),
             MenuEntry::About => label(tingskriver_core::strings::ABOUT, true),
             MenuEntry::Open => label("Åbn Tingskriver", true),
@@ -174,6 +195,23 @@ fn truncate(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tray_switches_private_mode_and_says_when_it_is_on() {
+        use tingskriver_core::strings::privacy as text;
+        let mut status = ready();
+        assert_eq!(
+            status.menu(MenuEntry::PrivateMode).text,
+            text::TRAY_PRIVATE_ON
+        );
+        assert!(!status.tooltip().contains(text::TRAY_PRIVATE_TOOLTIP));
+        status.private = true;
+        assert_eq!(
+            status.menu(MenuEntry::PrivateMode).text,
+            text::TRAY_PRIVATE_OFF
+        );
+        assert!(status.tooltip().contains(text::TRAY_PRIVATE_TOOLTIP));
+    }
 
     #[test]
     fn native_menu_ids_are_unique_and_include_about() {

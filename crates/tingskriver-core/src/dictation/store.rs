@@ -564,9 +564,9 @@ impl Store {
         Ok(paths)
     }
 
-    /// Forget recordings older than [`AUDIO_RETENTION_MS`]; returns their files.
-    pub async fn expire_audio(&self, now: i64) -> Result<Vec<String>, String> {
-        let cutoff = now - AUDIO_RETENTION_MS;
+    /// Forget recordings older than `keep_ms`; returns their files.
+    pub async fn expire_audio(&self, now: i64, keep_ms: i64) -> Result<Vec<String>, String> {
+        let cutoff = now - keep_ms;
         let paths = sqlx::query("SELECT audio_path FROM dictation_history WHERE audio_path IS NOT NULL AND created_at < ?1")
             .bind(cutoff)
             .fetch_all(&self.pool)
@@ -945,7 +945,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            s.expire_audio(now).await.unwrap(),
+            s.expire_audio(now, AUDIO_RETENTION_MS).await.unwrap(),
             vec!["/a/old.wav".to_string()]
         );
         let history = s.history(10).await.unwrap();

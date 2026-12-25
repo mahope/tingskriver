@@ -10,7 +10,7 @@ catalogue! {
     RECORDING_HELP = "Vælg, hvordan lyden fra dine møder gemmes.";
     RECORDING_SAVED_IN = "Gemmes i";
     RECORDING_DEFAULT_FOLDER = "Standardmappen";
-    RECORDING_ALWAYS_SAVED = "Lyden gemmes altid, fordi transskriptionen laves ud fra lydfilen efter mødet. Hvert møde får sin egen mappe med audio.mp4. Vil du ikke beholde lyden, kan du slette mødets mappe.";
+    RECORDING_ALWAYS_SAVED = "Lyden gemmes altid, fordi transskriptionen laves ud fra lydfilen efter mødet. Hvert møde får sin egen mappe med audio.mp4. Vil du ikke beholde lyden, kan du slå automatisk sletning til under Privatliv eller slette mødets mappe.";
     RECORDING_START_NOTICE = "Påmindelse ved optagelsens start";
     RECORDING_START_NOTICE_HINT = "Vis en påmindelse om at fortælle deltagerne, at mødet optages";
     RECORDING_DEVICES_TITLE = "Standardenheder til lyd";

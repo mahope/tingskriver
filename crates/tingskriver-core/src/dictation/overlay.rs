@@ -5,7 +5,10 @@
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OverlayState {
-    Recording { level: f32, locked: bool },
+    Recording {
+        level: f32,
+        locked: bool,
+    },
     Processing,
     Error,
     /// Nothing was inserted, and why (short Danish text, never the field's
@@ -24,4 +27,7 @@ pub trait Overlay: Send + Sync + 'static {
 
     /// Selected mode for the current recording, including spoken mode changes.
     fn set_mode(&self, _mode: Option<&super::modes::Mode>) {}
+
+    /// Whether the current recording is in private mode (a lock in the pill).
+    fn set_private(&self, _private: bool) {}
 }

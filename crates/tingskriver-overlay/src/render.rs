@@ -100,6 +100,7 @@ impl Renderer {
             }
             Indicator::Spinner => draw_spinner(&mut pixmap, cx, cy, s, frame.spinner),
             Indicator::Check => draw_check(&mut pixmap, cx, cy, s),
+            Indicator::Lock => draw_lock(&mut pixmap, cx, cy, s),
         }
 
         if let Some(bars_x) = layout.bars_x {
@@ -266,6 +267,41 @@ fn draw_check(pixmap: &mut Pixmap, cx: f32, cy: f32, s: f32) {
         ..Stroke::default()
     };
     pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+}
+
+/// A padlock: a filled body under a round shackle.
+fn draw_lock(pixmap: &mut Pixmap, cx: f32, cy: f32, s: f32) {
+    let u = size::INDICATOR * s / 2.0;
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    paint.set_color(theme::CARD_FOREGROUND.color());
+
+    // Two straight legs joined by a curve.
+    let mut shackle = PathBuilder::new();
+    shackle.move_to(cx - u * 0.42, cy);
+    shackle.line_to(cx - u * 0.42, cy - u * 0.4);
+    shackle.cubic_to(
+        cx - u * 0.42,
+        cy - u * 0.95,
+        cx + u * 0.42,
+        cy - u * 0.95,
+        cx + u * 0.42,
+        cy - u * 0.4,
+    );
+    shackle.line_to(cx + u * 0.42, cy);
+    if let Some(path) = shackle.finish() {
+        let stroke = Stroke {
+            width: size::SPINNER_STROKE * s,
+            line_cap: LineCap::Round,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
+    if let Some(body) = tiny_skia::Rect::from_xywh(cx - u * 0.7, cy - u * 0.1, u * 1.4, u * 0.95) {
+        pixmap.fill_rect(body, &paint, Transform::identity(), None);
+    }
 }
 
 /// Copy a premultiplied RGBA pixmap into premultiplied BGRA rows, the

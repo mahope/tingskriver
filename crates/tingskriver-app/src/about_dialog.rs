@@ -37,7 +37,8 @@ use crate::ui::{palette, AppModel};
 
 const NOTICE_URL: &str = "https://github.com/mahope/tingskriver/blob/main/NOTICE.md";
 const WEBSITE_URL: &str = "https://tingskriver.mahoje.dk";
-const PRIVACY_URL: &str = "https://github.com/mahope/tingskriver/blob/main/PRIVACY_POLICY.md";
+pub(crate) const PRIVACY_URL: &str =
+    "https://github.com/mahope/tingskriver/blob/main/PRIVACY_POLICY.md";
 const CONTACT_URL: &str = "https://mahoje.dk";
 
 /// How often the "Opdatering klar" notice looks at the background updater.
