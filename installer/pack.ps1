@@ -10,7 +10,7 @@
   (from `vpk download github`) makes vpk build a delta package as well.
 
   Needs the vpk tool in the version the app's velopack crate uses:
-    dotnet tool install -g vpk --version 1.2.161
+    dotnet tool install -g vpk --version 1.3.39-g8d2844f
 
 .EXAMPLE
   # GPUI app, as CI does it
