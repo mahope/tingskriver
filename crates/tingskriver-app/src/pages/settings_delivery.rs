@@ -58,7 +58,9 @@ impl Status {
 
     /// Whether the privacy settings block delivery (Tauri's `blocked`).
     fn blocked(&self) -> bool {
-        self.policy.local_only || self.policy.private
+        self.policy.local_only
+            || self.policy.private
+            || tingskriver_core::privacy::private_mode::global().is_active()
     }
 
     /// Changes only, so the 15 s poll does not redraw an unchanged page.
@@ -89,6 +91,11 @@ impl std::fmt::Debug for DeliveryModel {
 }
 
 impl DeliveryModel {
+    /// The queue, once the host has opened it.
+    pub(crate) fn opened(&self) -> Option<Delivery> {
+        self.service.as_ref()?.get().cloned()
+    }
+
     /// A loaded, empty queue for screenshot fixtures.
     #[cfg(feature = "screenshot-tests")]
     pub(crate) fn fixture() -> Self {
@@ -610,16 +617,19 @@ impl Shell {
                         .checked(checked)
                         .disabled(busy)
                         .on_click(move |value, window, cx| {
-                            let mut next = policy;
-                            if index == 0 {
-                                next.local_only = *value;
-                            } else {
-                                next.private = *value;
-                            }
+                            let value = *value;
                             act(
                                 model.clone(),
                                 "",
-                                move |service| async move { service.set_policy(next).await },
+                                move |service| async move {
+                                    let mut next = service.saved_policy().await?;
+                                    if index == 0 {
+                                        next.local_only = value;
+                                    } else {
+                                        next.private = value;
+                                    }
+                                    service.set_policy(next).await
+                                },
                                 window,
                                 cx,
                                 |_, _| {},

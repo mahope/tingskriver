@@ -345,7 +345,9 @@ impl Shell {
                         IconName::Settings,
                         strings::SETTINGS,
                         // Måling is a sub-page of Indstillinger (Job 6).
-                        on_page(Page::Settings) || on_page(Page::Measurement),
+                        on_page(Page::Settings)
+                            || on_page(Page::Measurement)
+                            || on_page(Page::Privacy),
                         Destination::Page(Page::Settings),
                         cx,
                     )))
@@ -491,7 +493,7 @@ impl Shell {
                     "collapsed-settings",
                     IconName::Settings,
                     strings::SETTINGS,
-                    matches!(page, Page::Settings | Page::Measurement),
+                    matches!(page, Page::Settings | Page::Measurement | Page::Privacy),
                     cx,
                 )
                 .on_click(self.on_nav(Destination::Page(Page::Settings), cx)),

@@ -155,7 +155,7 @@ impl Host {
         }
 
         // Two hooks on Ctrl+Win would insert every dictation twice.
-        if old_app_running(process_names()) {
+        if old_app_is_running() {
             log::warn!(
                 "The Tauri Tingskriver ({OLD_APP_EXE}) runs; dictation stays off here until it is closed and this app restarted"
             );
@@ -166,6 +166,30 @@ impl Host {
         }
 
         ensure_shortcut_file(&bridge);
+        // Old meeting audio, when the user has chosen automatic deletion. Each
+        // run checks for the old app, which may open or close at any time.
+        let cleanup_host: HostHandle = bridge.clone();
+        host.tasks.push(runtime.spawn(async move {
+            use tingskriver_core::privacy::cleanup;
+            // Give the database time to open.
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let mut interval = tokio::time::interval(cleanup::INTERVAL);
+            loop {
+                interval.tick().await;
+                let (Ok(dir), Some(database)) =
+                    (cleanup_host.app_data_dir(), cleanup_host.database())
+                else {
+                    continue;
+                };
+                match cleanup::run(&dir, database.pool(), old_app_is_running).await {
+                    Ok(Some(report)) if report.failed > 0 => {
+                        log::warn!("Audio retention: {} files remain", report.failed)
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("Audio retention: {e}"),
+                }
+            }
+        }));
         if !host.dictation_blocked {
             let mcp_host: HostHandle = bridge.clone();
             let shared_delivery = host.delivery.clone();
@@ -306,6 +330,22 @@ impl Drop for Host {
     }
 }
 
+/// The tray switch. The automatic off time is the one chosen on the privacy
+/// page; unreadable settings mean until switched off.
+fn toggle_private_mode(handle: &HostHandle) {
+    let mode = tingskriver_core::privacy::private_mode::global();
+    if mode.is_active() {
+        mode.disable();
+    } else {
+        let hours = handle
+            .app_data_dir()
+            .and_then(|dir| tingskriver_core::privacy::settings::load(&dir))
+            .map(|settings| settings.private_hours)
+            .unwrap_or(0);
+        mode.enable(hours);
+    }
+}
+
 fn handle_trigger(
     trigger: Trigger,
     handle: &HostHandle,
@@ -347,6 +387,10 @@ fn handle_trigger(
             Some(Request::Ask)
         }
         Trigger::Menu(MenuEntry::About) => Some(Request::ShowAbout),
+        Trigger::Menu(MenuEntry::PrivateMode) => {
+            toggle_private_mode(handle);
+            None
+        }
         Trigger::Shortcut(action @ (ShortcutAction::InsertLast | ShortcutAction::RerunLast)) => {
             let handle = handle.clone();
             runtime.spawn(async move {
@@ -418,6 +462,11 @@ fn ensure_shortcut_file(bridge: &Bridge) {
 /// The Tauri app's executable. It has its own dictation hook.
 pub const OLD_APP_EXE: &str = "tingskriver.exe";
 
+/// Whether the Tauri app runs now. It reads the same recordings.
+pub fn old_app_is_running() -> bool {
+    old_app_running(process_names())
+}
+
 fn old_app_running(process_names: Vec<String>) -> bool {
     process_names
         .iter()
@@ -449,6 +498,10 @@ impl Probe for CoreProbe {
         } else {
             Recording::Recording
         }
+    }
+
+    fn private_mode(&self) -> bool {
+        tingskriver_core::privacy::private_mode::global().is_active()
     }
 
     fn dictation(&self) -> Dictation {

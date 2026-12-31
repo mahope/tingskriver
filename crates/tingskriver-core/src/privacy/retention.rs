@@ -1,20 +1,25 @@
 //! Audio retention planning and permanent file removal. Call only for completed
 //! audio: the host owns the inventory and must exclude active/in-use recordings.
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum DictationRetention {
     Immediately,
+    #[default]
     Hours24,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum MeetingRetention {
     Immediately,
     Days7,
     Days30,
+    #[default]
     Never,
 }
 
@@ -25,7 +30,7 @@ pub enum AudioRetention {
 }
 
 impl AudioRetention {
-    fn duration(self) -> Option<Duration> {
+    pub fn duration(self) -> Option<Duration> {
         let days = match self {
             Self::Dictation(DictationRetention::Immediately)
             | Self::Meeting(MeetingRetention::Immediately) => 0,

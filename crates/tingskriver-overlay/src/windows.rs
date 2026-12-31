@@ -56,6 +56,7 @@ enum Command {
     State(PillState, Instant),
     Level(f32),
     PromptHeld(bool),
+    Private(bool),
     Show(Instant),
     Hide,
     Quit,
@@ -136,6 +137,11 @@ impl Overlay {
         self.send(Command::PromptHeld(held));
     }
 
+    /// Show a lock while the dictation is private.
+    pub fn set_private(&self, private: bool) {
+        self.send(Command::Private(private));
+    }
+
     /// Show the current state again after [`Overlay::hide`].
     pub fn show(&self) {
         self.send(Command::Show(Instant::now()));
@@ -210,6 +216,18 @@ impl tingskriver_core::dictation::overlay::Overlay for CoreOverlay {
             *slot = Some(Overlay::new()?);
         }
         Ok(())
+    }
+
+    fn set_private(&self, private: bool) {
+        if let Err(e) = self.ensure() {
+            log::warn!("Overlay: {e}");
+            return;
+        }
+        if let Ok(slot) = self.overlay.lock() {
+            if let Some(overlay) = slot.as_ref() {
+                overlay.set_private(private);
+            }
+        }
     }
 
     fn set(&self, state: tingskriver_core::dictation::overlay::OverlayState) {
@@ -383,6 +401,7 @@ impl Ui {
                     (Change::None, None)
                 }
                 Command::PromptHeld(held) => (self.pill.set_prompt_held(held), None),
+                Command::Private(private) => (self.pill.set_private(private), None),
                 Command::Show(at) => (self.pill.show(now), Some(at)),
                 Command::Hide => (self.pill.hide(now), None),
                 Command::Quit => {

@@ -69,6 +69,11 @@ fields. `about` (`Page::About`) is the About dialog over the home screen,
 `about-build` and `about-legal` the same dialog with one section unfolded (fixed
 build values and document texts), and
 `update-available` the update dialog with a downloaded update (`0.0.1-test`).
+`privacy` is Privatliv with everything local, `privacy-cloud` with cloud
+providers (also for Måling), delivery, calendar and private mode, and `privacy-confirm` the
+warning before meeting audio is deleted. `privacy-controls`
+and `privacy-end` are the cloud configuration scrolled to the switches and to
+the deletion choices and link.
 The settings page still contains the shell's current placeholders on
 the tabs that are not ported yet; new populated views need
 corresponding fixtures when they are implemented. This does not test interaction, keyboard input or UIA,

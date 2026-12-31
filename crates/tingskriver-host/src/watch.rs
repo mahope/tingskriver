@@ -29,6 +29,9 @@ pub const TAKEN_RETRY: Duration = Duration::from_secs(10);
 pub trait Probe: Send + Sync + 'static {
     fn recording(&self) -> impl Future<Output = Recording> + Send;
     fn dictation(&self) -> Dictation;
+    fn private_mode(&self) -> bool {
+        false
+    }
 }
 
 /// State shared by the watchers.
@@ -61,6 +64,7 @@ pub async fn read_status<P: Probe>(probe: &P, shared: &Shared) -> TrayStatus {
             .map(|p| p.clone())
             .unwrap_or_default(),
         elevated: shared.elevated,
+        private: probe.private_mode(),
     }
 }
 

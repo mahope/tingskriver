@@ -34,6 +34,7 @@ use super::sound::{self, Sound};
 use super::store::{NewHistoryEntry, Store};
 use super::syv;
 use super::timings::{LatencyReport, LatencyWarning, NewTiming, Timings, LATENCY_WARNING_EVENT};
+use crate::privacy::retention::DictationRetention;
 
 /// Emitted to the main window when the history list changes.
 pub const HISTORY_CHANGED_EVENT: &str = "dictation-history-changed";
@@ -81,6 +82,7 @@ pub struct Service {
     rules: RwLock<Rules>,
     pub http: reqwest::Client,
     app_data_dir: PathBuf,
+    private: &'static crate::privacy::private_mode::PrivateMode,
     audio_dir: PathBuf,
     shortcut_active: AtomicBool,
     /// Dictations are inserted in the order they were spoken: each stop takes
@@ -185,6 +187,7 @@ impl Service {
             http: crate::http::client(),
             audio_dir: app_data_dir.join("dictation_audio"),
             app_data_dir,
+            private: crate::privacy::private_mode::global(),
             shortcut_active: AtomicBool::new(false),
             next_ticket: AtomicU64::new(0),
             order: Mutex::new(Order::default()),
@@ -367,8 +370,22 @@ impl Service {
         let _ = self.app.emit(HISTORY_CHANGED_EVENT, ());
     }
 
-    async fn expire_audio(&self) {
-        match self.store.expire_audio(now_ms()).await {
+    /// The user's choice for dictation audio; `None` when it cannot be read.
+    fn audio_retention(&self) -> Option<DictationRetention> {
+        crate::privacy::settings::load(&self.app_data_dir)
+            .map(|settings| settings.dictation_audio)
+            .ok()
+    }
+
+    /// Delete the recordings that are due. Also called when the setting
+    /// changes, so it applies at once. An unreadable setting deletes nothing.
+    pub async fn expire_audio(&self) {
+        let keep_ms = match self.audio_retention() {
+            Some(DictationRetention::Immediately) => 0,
+            Some(DictationRetention::Hours24) => super::store::AUDIO_RETENTION_MS,
+            None => return,
+        };
+        match self.store.expire_audio(now_ms(), keep_ms).await {
             Ok(paths) => self.delete_files(paths),
             Err(e) => log::warn!("Dictation: could not expire old recordings: {e}"),
         }
@@ -651,6 +668,7 @@ fn control_loop(service: Arc<Service>, rx: Receiver<(ChordSignal, Instant, Optio
                             .cloned()
                     });
                     service.overlay.set_mode(mode.as_ref());
+                    service.overlay.set_private(service.private.is_active());
                     let _ = service.app.emit("dictation-mode-changed", &mode);
                     // Load the local model while the user speaks, so neither
                     // the local engine nor the fallback pays for a load.
@@ -1335,27 +1353,34 @@ impl Service {
                     .as_millis() as u64,
                 total_ms: latency_ms as u64,
             };
-            log::info!(
+            // On at any time since the key went down: keep nothing.
+            let began = released_at
+                .checked_sub(Duration::from_millis(audio_ms + start_ms.unwrap_or(0)))
+                .unwrap_or(released_at);
+            let private = self.private.active_since(began);
+            if !private {
+                log::info!(
             "Dictation steps: start {} ms, capture {capture_ms} ms, transcribe {transcribe_ms} ms, polish {} ms, insert {} ms",
             start_ms.map(|ms| ms.to_string()).unwrap_or_else(|| "-".to_string()),
             polish_ms.map(|ms| ms.to_string()).unwrap_or_else(|| "-".to_string()),
             steps.insert_ms,
         );
-            self.record_timing(NewTiming {
-                created_at: now_ms(),
-                provider: transcript.engine.as_str(),
-                fallback: transcript.fallback_reason.is_some(),
-                inserted: insert_method.is_some(),
-                steps,
-            })
-            .await;
-            log::info!(
+                self.record_timing(NewTiming {
+                    created_at: now_ms(),
+                    provider: transcript.engine.as_str(),
+                    fallback: transcript.fallback_reason.is_some(),
+                    inserted: insert_method.is_some(),
+                    steps,
+                })
+                .await;
+                log::info!(
             "Dictation: {latency_ms} ms from release to text (engine {}, {audio_ms} ms audio, {} chars, app {}, method {})",
             transcript.engine.as_str(),
             text.chars().count(),
             target_app.as_deref().unwrap_or("?"),
             insert_method.unwrap_or("none"),
         );
+            }
 
             // Text dictated into a password field is never kept, not even in the
             // history, whatever made the insertion fail: the field is judged from
@@ -1364,6 +1389,7 @@ impl Service {
                 .as_ref()
                 .is_some_and(|f| f.probe.password == Some(true));
             if settings.history_enabled
+                && !private
                 && !from_password
                 && !refusal.is_some_and(Refusal::keeps_text_out_of_history)
             {
@@ -1449,7 +1475,10 @@ impl Service {
         insert_method: Option<&'static str>,
     ) {
         let created_at = now_ms();
-        let audio_path = if settings.keep_audio {
+        // Unreadable settings keep no new audio.
+        let keep_audio =
+            settings.keep_audio && self.audio_retention() == Some(DictationRetention::Hours24);
+        let audio_path = if keep_audio {
             let path = self.audio_dir.join(format!("{created_at}.wav"));
             let audio_dir = self.audio_dir.clone();
             let output = path.clone();
@@ -1882,6 +1911,130 @@ mod tests {
                 "Test sentence"
             );
         }
+    }
+
+    /// One dictation through the service: (history rows, rows with audio,
+    /// audio files, timing rows).
+    async fn dictate_once(private: bool, keep: DictationRetention) -> (usize, usize, usize, usize) {
+        let dir = tempfile::tempdir().unwrap();
+        crate::privacy::settings::save(
+            dir.path(),
+            crate::privacy::settings::PrivacySettings {
+                dictation_audio: keep,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let backend = Arc::new(PendingBackend::default());
+        let mut service = Service::open_for_test(
+            Arc::new(TestHost(dir.path().into())),
+            Arc::new(TestOverlay),
+            backend.clone(),
+        )
+        .await
+        .unwrap();
+        // Its own switch, so other tests in the process are not affected.
+        let mode: &'static _ = Box::leak(Box::default());
+        Arc::get_mut(&mut service).unwrap().private = mode;
+        if private {
+            service.private.enable(0);
+        }
+        let flow = Flow::new(service.states.clone(), None);
+        flow.set(DictationState::Recording);
+        let turn = Turn {
+            service: service.clone(),
+            ticket: 0,
+            flow,
+            pending: CANCELLATION.begin(),
+        };
+        service.next_ticket.store(1, Ordering::SeqCst);
+        let mut settings = service.settings();
+        settings.history_enabled = true;
+        settings.keep_audio = true;
+        backend.release.notify_one();
+        service
+            .clone()
+            .process(
+                vec![0.2; 16000],
+                None,
+                0,
+                None,
+                (settings, None),
+                Instant::now(),
+                None,
+                &turn,
+            )
+            .await;
+        assert_eq!(*backend.inserted.lock().unwrap(), vec!["Test sentence"]);
+        let history = service.store.history(10).await.unwrap();
+        let files = std::fs::read_dir(dir.path().join("dictation_audio"))
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        let timings = service.timings.stats().await.unwrap().len();
+        (
+            history.len(),
+            history.iter().filter(|entry| entry.has_audio).count(),
+            files,
+            timings,
+        )
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_privacy_file_deletes_no_dictation_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = Service::open_for_test(
+            Arc::new(TestHost(dir.path().into())),
+            Arc::new(TestOverlay),
+            Arc::new(PendingBackend::default()),
+        )
+        .await
+        .unwrap();
+        let folder = dir.path().join("dictation_audio");
+        std::fs::create_dir_all(&folder).unwrap();
+        let audio = folder.join("old.wav");
+        std::fs::write(&audio, b"synthetic").unwrap();
+        let old = now_ms() - 2 * crate::dictation::store::AUDIO_RETENTION_MS;
+        service
+            .store
+            .add_history(crate::dictation::store::NewHistoryEntry {
+                created_at: old,
+                text: "syntetisk".into(),
+                app: None,
+                style: "normal".into(),
+                engine: "local".into(),
+                provider: None,
+                syv_model: None,
+                language: None,
+                fallback_reason: None,
+                latency_ms: 0,
+                audio_ms: 0,
+                insert_method: None,
+                audio_path: Some(audio.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+        let settings = dir.path().join(crate::privacy::settings::FILE);
+        std::fs::write(&settings, b"{").unwrap();
+        service.expire_audio().await;
+        assert!(audio.exists());
+        std::fs::remove_file(&settings).unwrap();
+        service.expire_audio().await;
+        assert!(!audio.exists());
+    }
+
+    #[tokio::test]
+    async fn private_dictation_leaves_no_trace_and_retention_keeps_no_audio() {
+        let (history, with_audio, files, timings) =
+            dictate_once(false, DictationRetention::Hours24).await;
+        assert_eq!((history, with_audio, files), (1, 1, 1));
+        assert!(timings > 0);
+        assert_eq!(
+            dictate_once(true, DictationRetention::Hours24).await,
+            (0, 0, 0, 0)
+        );
+        let (history, with_audio, files, _) =
+            dictate_once(false, DictationRetention::Immediately).await;
+        assert_eq!((history, with_audio, files), (1, 0, 0));
     }
 
     #[test]

@@ -141,6 +141,16 @@ fn fixtures() -> Vec<(String, Page, DbState, FixtureVariant)> {
     ] {
         fixtures.push((name.into(), Page::Home, DbState::NotCreated, variant));
     }
+    // Privatliv in a second configuration (`privacy` is the all-local one),
+    // and the warning before audio is deleted.
+    for (name, variant) in [
+        ("privacy-cloud", FixtureVariant::PrivacyCloud),
+        ("privacy-confirm", FixtureVariant::PrivacyConfirm),
+        ("privacy-controls", FixtureVariant::PrivacyControls),
+        ("privacy-end", FixtureVariant::PrivacyEnd),
+    ] {
+        fixtures.push((name.into(), Page::Privacy, DbState::NotCreated, variant));
+    }
     fixtures.push((
         "loading".into(),
         Page::Home,
