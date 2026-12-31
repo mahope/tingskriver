@@ -100,7 +100,14 @@
             "prosemirror-transform": "1.10.4",
             "prosemirror-tables": "1.8.1",
             "@blocknote/shadcn>zod": "^4.6.7",
-            "parse5@7": "8.1.1"
+            "parse5@7": "8.1.1",
+            "postcss-selector-parser@6": "6.1.6",
+            "minimatch@9": "11.0.25",
+            "semver@6": "6.3.2",
+            "uuid@8": "11.1.1",
+            "@tiptap/core": "2.27.3",
+            "axios@1": "1.22.0",
+            "@babel/core@7": "7.29.6"
         }
     },
     "devDependencies": {

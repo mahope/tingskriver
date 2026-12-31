@@ -2,7 +2,7 @@ pydantic-ai-slim[anthropic,groq,openai]==1.107.10
 pydantic==2.12.5
 pandas==2.2.3
 devtools==0.12.2
-python-dotenv==1.1.0
+python-dotenv==1.2.2
 fastapi==0.165.0
 starlette==1.10.0
 certifi==2026.10.23
