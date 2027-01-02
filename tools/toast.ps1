@@ -30,8 +30,8 @@ function Expect-Toast([string] $what, [string] $pattern, [int] $seconds) {
   $now = @(Get-Toasts)
   $now | ForEach-Object { Write-Host "  Windows has: $_" }
   $script:Seen += $now
-  if (-not $found) { Fail "No Windows message: $what" }
-  if (@($found).Count -ne 1) { Fail "$(@($found).Count) Windows messages: $what" }
+  if (-not $found) { Miss "no Windows message: $what"; return }
+  if (@($found).Count -ne 1) { Miss "$(@($found).Count) Windows messages: $what"; return }
   Write-Host "ok  $what"
 }
 function Clear-Toasts { $history.Clear('dk.mahoje.tingskriver') }
@@ -43,13 +43,35 @@ function Send-App([string] $argument) {
   $other = Start-Process $Exe -ArgumentList $argument -PassThru
   if (-not $other.WaitForExit(20000)) { Fail "$argument did not return" }
 }
-function Set-Microphones([bool] $on) {
-  $all = @(Get-PnpDevice -Class AudioEndpoint | Where-Object { $_.InstanceId -match '\{0\.0\.1\.' -and $_.Present })
-  foreach ($device in $all) {
-    if ($on) { Enable-PnpDevice $device.InstanceId -Confirm:$false } else { Disable-PnpDevice $device.InstanceId -Confirm:$false }
-  }
-  Write-Host "$($all.Count) microphones $(if ($on) { 'on' } else { 'off' })"
+# What "Deaktiver" in the sound settings of Windows does, while the app records.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[ComImport, Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IPolicyConfig {
+  void A(); void B(); void C(); void D(); void E(); void F(); void G(); void H(); void I(); void J(); void K();
+  [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string id, [MarshalAs(UnmanagedType.Bool)] bool visible);
 }
+[ComImport, Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")] class PolicyConfig {}
+public static class Endpoint {
+  public static int Show(string id, bool visible) { return ((IPolicyConfig)new PolicyConfig()).SetEndpointVisibility(id, visible); }
+}
+'@
+$captures = @(Get-PnpDevice -Class AudioEndpoint | Where-Object { $_.InstanceId -match '\{0\.0\.1\.' -and $_.Present })
+function Set-Microphones($devices, [bool] $on) {
+  foreach ($device in $devices) {
+    $result = [Endpoint]::Show(($device.InstanceId -split '\\')[-1].ToLowerInvariant(), $on)
+    Write-Host ("{0} {1}: 0x{2:x8}" -f $device.FriendlyName, $(if ($on) { 'on' } else { 'off' }), $result)
+  }
+}
+$microphone = @($captures | Where-Object { $_.FriendlyName -eq $env:MIC_DEVICE })
+if ($microphone.Count -ne 1) { Fail 'The virtual microphone is not there' }
+# The mixer's own outputs are inputs too; without them there is one microphone.
+Set-Microphones ($captures | Where-Object { $_.FriendlyName -ne $env:MIC_DEVICE }) $false
+Start-Sleep -Seconds 2
+
+$script:Missed = @()
+function Miss([string] $text) { Write-Host "MISSED: $text"; $script:Missed += $text }
 
 try {
   Start-App
@@ -63,11 +85,11 @@ try {
   Write-Host 'ok  the app records on without its window'
 
   Clear-Toasts
-  Set-Microphones $false
+  Set-Microphones $microphone $false
   Expect-Toast 'the microphone is gone, with the window closed' 'problem med optagelsen' 40
   Save-Screen 'microphone-gone'
   Start-Sleep -Seconds 3
-  Set-Microphones $true
+  Set-Microphones $microphone $true
   Start-Sleep -Seconds 15
 
   Clear-Toasts
@@ -78,13 +100,13 @@ try {
   $meeting = Get-Content @($metadata)[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
   $gaps = @($meeting.microphone_gaps)
   Write-Host "audio: $($meeting.audio_status), $([math]::Round($meeting.duration_seconds, 1)) s, gaps: $($gaps | ConvertTo-Json -Compress)"
-  if ($gaps.Count -ne 1 -or -not $gaps[0].end -or $gaps[0].end -le $gaps[0].start) { Fail 'The meeting does not say when it had no microphone' }
-  Write-Host 'ok  the meeting has one gap with a start and an end'
+  if ($gaps.Count -ne 1 -or -not $gaps[0].end -or $gaps[0].end -le $gaps[0].start) { Miss 'the meeting does not say when it had no microphone' }
+  else { Write-Host 'ok  the meeting has one gap with a start and an end' }
 
   Clear-Toasts
   Send-App '--start-meeting'
   Expect-Toast 'started, with the window closed' 'Optagelsen er startet' 30
-  if (Test-Window) { Fail 'The window opened by itself' }
+  if (Test-Window) { Miss 'the window opened by itself' }
   Start-Sleep -Seconds 5
   # No more writing in the folder of this recording.
   $folder = Get-ChildItem $recordings -Directory | Sort-Object CreationTime | Select-Object -Last 1
@@ -97,8 +119,8 @@ try {
   # Nothing that names a folder, a device or a meeting leaves the app.
   $fixed = '^Tingskriver(Optagelsen er startet\. Husk at fort.lle de andre i m.det, at du optager\.|Optagelsen er stoppet\. M.det bliver gemt nu\.|Der er et problem med optagelsen\. .bn Tingskriver for at se mere\.)$'
   $other = @($script:Seen | Where-Object { $_ -notmatch $fixed })
-  if ($other.Count) { Fail "Windows got other texts: $($other -join ' | ')" }
-  Write-Host "ok  Windows only got the three fixed texts ($($script:Seen.Count) messages)"
+  if ($other.Count) { Miss "Windows got other texts: $($other -join ' | ')" }
+  else { Write-Host "ok  Windows only got the three fixed texts ($($script:Seen.Count) messages)" }
 
   # A later launch shows the window of the running app.
   Start-Process $Exe
@@ -109,9 +131,8 @@ try {
   Save-Screen 'waiting-messages'
   if (-not (Wait-For { Test-Text 'Mikrofonen er v.k' } 5)) {
     Get-Elements | ForEach-Object { Write-Host "  $($_.Type) | $($_.Name)" }
-    Fail 'The message about the microphone did not wait for the window'
-  }
-  Write-Host 'ok  the message about the microphone waited for the window'
+    Miss 'the message about the microphone did not wait for the window'
+  } else { Write-Host 'ok  the message about the microphone waited for the window' }
   $meetings = @(Wait-For { Find-Button '^M.de \d' } 20)
   foreach ($button in $meetings) {
     $button.Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -120,12 +141,12 @@ try {
   Save-Screen 'meeting'
   if (-not $shown) {
     Get-Elements | ForEach-Object { Write-Host "  $($_.Type) | $($_.Name)" }
-    Fail 'The page of the meeting does not say that the microphone was gone'
-  }
-  Write-Host 'ok  the page of the meeting says when the microphone was gone'
+    Miss 'the page of the meeting does not say that the microphone was gone'
+  } else { Write-Host 'ok  the page of the meeting says when the microphone was gone' }
   if ($script:App.HasExited) { Fail 'The app ended' }
   if (Select-String -Path $log -Pattern 'panic' -Quiet) { Fail 'The log has a panic' }
   Write-Host 'ok  the app still runs, no panic in the log'
+  if ($script:Missed.Count) { Fail ($script:Missed -join '; ') }
   Write-Host 'WINDOWS MESSAGES PASSED'
 }
 finally {
