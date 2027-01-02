@@ -56,6 +56,20 @@ fn fixtures() -> Vec<(String, Page, DbState, FixtureVariant)> {
             FixtureVariant::Settings(tab),
         ));
     }
+    // The copies of the database (Indstillinger > Generelt), and the question
+    // before a meeting that is also in a copy is deleted.
+    fixtures.push((
+        "settings-database-copies".into(),
+        Page::Settings,
+        DbState::NotCreated,
+        FixtureVariant::DatabaseCopies,
+    ));
+    fixtures.push((
+        "meeting-delete-copy".into(),
+        Page::Home,
+        DbState::NotCreated,
+        FixtureVariant::DeleteWithCopy,
+    ));
     // Job 3: the recording screen (docs/screenshots/optagelse-*.png).
     for (name, variant) in [
         ("recording", FixtureVariant::Recording),

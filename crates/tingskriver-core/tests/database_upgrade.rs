@@ -240,6 +240,71 @@ async fn every_upgrade_keeps_a_copy_the_older_version_can_open() {
     }
 }
 
+/// A database from an old version with API keys in the settings tables.
+#[tokio::test]
+async fn copy_has_no_api_keys_and_the_older_version_can_still_open_it() {
+    let old = migration_count() - 1;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DATABASE_FILE);
+    old_database(&path, old).await;
+    let long = format!("opdigtet-noegle-lang-{}", "x".repeat(6000));
+    let custom = format!(
+        r#"{{"endpoint":"https://ai.example.com/v1","apiKey":"{long}","model":"min-model","maxTokens":null,"temperature":null,"topP":null}}"#
+    );
+    execute(
+        &path,
+        &[
+            MEETING,
+            "INSERT INTO settings (id, provider, model, whisperModel, openaiApiKey, anthropicApiKey, groqApiKey, ollamaApiKey, openRouterApiKey, geminiApiKey)
+             VALUES ('1', 'claude', 'min-referatmodel', 'large-v3', 'opdigtet-noegle-1', 'opdigtet-noegle-2', 'opdigtet-noegle-3', 'opdigtet-noegle-4', 'opdigtet-noegle-5', 'opdigtet-noegle-6')",
+            &format!("UPDATE settings SET customOpenAIConfig = '{custom}'"),
+            "INSERT INTO transcript_settings (id, provider, model, whisperApiKey, deepgramApiKey, elevenLabsApiKey, groqApiKey, openaiApiKey)
+             VALUES ('1', 'parakeet', 'min-talemodel', 'opdigtet-noegle-7', 'opdigtet-noegle-8', 'opdigtet-noegle-9', 'opdigtet-noegle-10', 'opdigtet-noegle-11')",
+        ],
+    )
+    .await;
+    let has_keys = |file: &Path| {
+        let key = b"opdigtet-noegle";
+        std::fs::read(file)
+            .unwrap()
+            .windows(key.len())
+            .any(|bytes| bytes == key)
+    };
+    assert!(has_keys(&path));
+
+    let db = DatabaseManager::open(dir.path()).await.unwrap();
+
+    // The database still has them, for the move to Credential Manager.
+    let key: String = sqlx::query_scalar("SELECT openaiApiKey FROM settings")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(key, "opdigtet-noegle-1");
+    db.cleanup().await.unwrap();
+    let kept = copies(dir.path());
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let files: Vec<_> = tree(&kept[0]).into_iter().map(|(file, _)| file).collect();
+    assert_eq!(files, [kept[0].join(DATABASE_FILE)]);
+    assert!(!has_keys(&files[0]), "no key anywhere in the file");
+
+    assert_eq!(open_as_older_version(&kept[0], old).await, ["Ugemøde"]);
+    let options = SqliteConnectOptions::new().filename(&files[0]);
+    let mut copy = SqliteConnection::connect_with(&options).await.unwrap();
+    let (provider, model, custom): (String, String, String) =
+        sqlx::query_as("SELECT provider, model, customOpenAIConfig FROM settings")
+            .fetch_one(&mut copy)
+            .await
+            .unwrap();
+    assert_eq!(
+        (provider.as_str(), model.as_str()),
+        ("claude", "min-referatmodel")
+    );
+    let custom: tingskriver_core::summary::CustomOpenAIConfig =
+        serde_json::from_str(&custom).unwrap();
+    assert_eq!((custom.model.as_str(), custom.api_key), ("min-model", None));
+    copy.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn new_database_gets_no_copy() {
     let dir = tempfile::tempdir().unwrap();

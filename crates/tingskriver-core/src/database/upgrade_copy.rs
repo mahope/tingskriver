@@ -4,23 +4,26 @@
 //! So before the first migration runs, SQLite writes a copy of the database
 //! to `backups/before-upgrade-<from>-to-<to>/meeting_minutes.sqlite`, where
 //! the two numbers are the newest migration in the database and in this
-//! build. The copy is checked before the upgrade continues, and without it
-//! there is no upgrade. Finished copies are never changed or deleted here.
+//! build. API keys that an old version kept in the database are left out of
+//! the copy. The copy is checked before the upgrade continues, and without it
+//! there is no upgrade. Finished copies are never changed here, and only
+//! deleted by the user (`copies`).
 
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, SqliteConnection};
 
 use super::init::{
     applied_migrations, available_space, database_size, journals_present, kind_from_io,
     kind_from_sqlx, room_for_copy, DbFailureKind, SAFETY_COPY_HEADROOM,
 };
+use crate::providers::migrate::{SUMMARY_KEY_COLUMNS, TRANSCRIPT_KEY_COLUMNS};
 
-const PREFIX: &str = "before-upgrade-";
+pub(crate) const PREFIX: &str = "before-upgrade-";
 const PARTIAL: &str = ".partial";
 const MB: u64 = 1024 * 1024;
 
@@ -204,6 +207,7 @@ async fn write_copy(
         .bind(target)
         .execute(&mut *source)
         .await?;
+    clear_keys(&file).await?;
     tokio::fs::OpenOptions::new()
         .write(true)
         .open(&file)
@@ -219,6 +223,51 @@ async fn write_copy(
     let checked = check_copy(source, &mut copy).await;
     let _ = copy.close().await;
     checked
+}
+
+/// Empty the API keys in the copy. Old versions kept them in the settings
+/// tables as plain text; the upgrade moves them to Credential Manager, but
+/// only after the copy is made. They are overwritten in the file, not only
+/// taken out of the tables.
+async fn clear_keys(file: &Path) -> Result<(), sqlx::Error> {
+    let options = SqliteConnectOptions::new()
+        .filename(file)
+        .journal_mode(SqliteJournalMode::Memory)
+        .pragma("secure_delete", "ON");
+    let mut copy = SqliteConnection::connect_with(&options).await?;
+    let result = async {
+        for (table, keys) in [
+            ("settings", &SUMMARY_KEY_COLUMNS[..]),
+            ("transcript_settings", &TRANSCRIPT_KEY_COLUMNS[..]),
+        ] {
+            let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+                .bind(table)
+                .fetch_all(&mut copy)
+                .await?;
+            for key in keys.iter().filter(|key| columns.iter().any(|c| c == *key)) {
+                sqlx::query(&format!(
+                    "UPDATE \"{table}\" SET \"{key}\" = NULL WHERE \"{key}\" IS NOT NULL"
+                ))
+                .execute(&mut copy)
+                .await?;
+            }
+            // The custom provider has its key inside a JSON text.
+            if table == "settings" && columns.iter().any(|c| c == "customOpenAIConfig") {
+                sqlx::query(
+                    "UPDATE settings SET customOpenAIConfig =
+                         CASE WHEN json_valid(customOpenAIConfig)
+                              THEN json_remove(customOpenAIConfig, '$.apiKey') END
+                     WHERE customOpenAIConfig IS NOT NULL",
+                )
+                .execute(&mut copy)
+                .await?;
+            }
+        }
+        Ok(())
+    }
+    .await;
+    let _ = copy.close().await;
+    result
 }
 
 async fn check_copy(

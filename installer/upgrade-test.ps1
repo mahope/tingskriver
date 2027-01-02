@@ -161,7 +161,7 @@ try {
   Copy-Item $copy -Destination $dataDir
   Start-App 'Database opened' 60 | Out-Null
   Stop-App
-  Invoke-Data @('check', '--migrations', $OldMigrations, '--model', 'gpt-4o-2024-11-20')
+  Invoke-Data @('check', '--migrations', $OldMigrations, '--model', 'gpt-4o-2024-11-20', '--copy')
 
   Write-Host "== 5. The newer database and $NewVersion again"
   Move-Database $dataDir (Join-Path $env:TEMP 'tingskriver-older-database')

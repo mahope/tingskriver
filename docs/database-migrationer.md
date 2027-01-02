@@ -66,11 +66,18 @@ hvor `<fra>` og `<til>` er den nyeste migration før og efter.
 - Kræver databasens størrelse plus 512 MB fri plads. Er der ikke plads, eller
   kan kopien ikke laves eller kontrolleres, opdateres databasen ikke, og appen
   viser hvorfor.
-- En færdig kopi ændres, overskrives og slettes aldrig af appen. Gentages
+- En færdig kopi ændres, overskrives og slettes aldrig af appen selv. Gentages
   starten efter en mislykket opgradering, bruges den kopi, der er der. Er
   databasen ændret siden, får den nye kopi et nummer i navnet (`-2`, `-3`).
-- Kopien har også møder, der siden slettes i appen. Slet mappen, når den ikke
-  længere skal bruges.
+- Kopien har også møder, der siden slettes i appen. Indstillinger > Generelt >
+  Placering af data viser kopierne med dato og størrelse og en knap til at
+  slette dem (`database/copies.rs`), også dem, der er taget, fordi databasen
+  ikke kunne åbnes. Findes der en kopi, siger spørgsmålet før sletning af et
+  møde det.
+- API-nøgler, som ældre versioner gemte i databasen, bliver tømt i kopien, også
+  i selve filen. Databasen beholder dem, til appen har flyttet dem til Windows
+  Credential Manager. Går man tilbage til en version, der læste nøglerne i
+  databasen, skal de skrives ind igen.
 - Kun `meeting_minutes.sqlite` kopieres, ikke `dictation.sqlite` eller
   indstillingsfilerne. Ved flytning fra en gammel `meeting_minutes.db` er den
   oprindelige fil selv kopien.

@@ -9,15 +9,19 @@ use std::path::PathBuf;
 
 use gpui::{
     div, prelude::*, relative, AnyElement, App, Context, Entity, FocusHandle, FontWeight,
-    KeyDownEvent, SharedString, Subscription, Window,
+    KeyDownEvent, ScrollHandle, SharedString, Subscription, Window,
 };
 use gpui_component::{
+    dialog::DialogFooter,
     h_flex,
+    notification::Notification,
     select::{Select, SelectEvent, SelectState},
     v_flex, ActiveTheme, Disableable, Icon, IndexPath, Selectable, WindowExt,
 };
 use gpui_kit_assets::IconName;
 use tingskriver_core::appearance::Appearance;
+use tingskriver_core::database::copies::{self, CopyKind, DatabaseCopy};
+use tingskriver_core::format_da;
 use tingskriver_core::mcp::Access;
 use tingskriver_core::strings;
 
@@ -116,6 +120,11 @@ pub(crate) struct SettingsModel {
     pub(crate) notifications_failed: bool,
     /// The file could not be read (or has no place): the switch is locked.
     pub(crate) notifications_unreadable: bool,
+    /// Copies of the database in the data folder, newest first. Read when
+    /// the database has opened and after one is deleted.
+    pub(crate) database_copies: Vec<DatabaseCopy>,
+    pub(crate) copy_delete_pending: bool,
+    pub(crate) copy_delete_failed: bool,
 }
 
 impl SettingsModel {
@@ -236,6 +245,7 @@ pub(crate) struct SettingsView {
     /// Where "Tilbage" goes: the last page shown before Indstillinger and
     /// the meeting open on it (`remember_return`).
     pub(crate) back: Option<(Page, Option<String>)>,
+    pub(crate) scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -292,6 +302,7 @@ impl SettingsView {
             dictation: super::settings_tabs::dictation::DictationTab::new(window, cx),
             recording: super::settings_tabs::recording::RecordingTab::new(window, cx),
             back: None,
+            scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -336,6 +347,7 @@ impl Shell {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
+            .track_scroll(&self.settings.scroll)
             .child(
                 v_flex()
                     .w_full()
@@ -627,6 +639,77 @@ impl Shell {
             .into_any_element()
     }
 
+    /// The copies of the database, each with a button to delete it. Nothing
+    /// when there are none.
+    fn database_copies(&self, cx: &App) -> Option<AnyElement> {
+        let settings = &self.model.read(cx).settings;
+        if settings.database_copies.is_empty() && !settings.copy_delete_failed {
+            return None;
+        }
+        let pending = settings.copy_delete_pending;
+        let rows = settings
+            .database_copies
+            .iter()
+            .enumerate()
+            .map(|(index, copy)| {
+                let model = self.model.clone();
+                let target = copy.clone();
+                h_flex()
+                    .id(("database-copy", index))
+                    .w_full()
+                    .justify_between()
+                    .gap(space::XL)
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .flex_1()
+                            .child(field_label(match copy.kind {
+                                CopyKind::BeforeUpgrade => strings::COPY_BEFORE_UPGRADE,
+                                CopyKind::FailedOpen => strings::COPY_FAILED_OPEN,
+                            }))
+                            .child(muted(
+                                &strings::copy_details(
+                                    &format_da::date_time(copy.taken),
+                                    &format_da::file_size(copy.bytes),
+                                ),
+                                cx,
+                            )),
+                    )
+                    .child(
+                        controls::button(("database-copy-delete", index), Variant::Outline)
+                            .label(strings::COPY_DELETE)
+                            .icon(IconName::Trash)
+                            .accessibility_label(strings::copy_delete_label(&format_da::date_time(
+                                copy.taken,
+                            )))
+                            .disabled(pending)
+                            .on_click(move |_, window, cx| {
+                                confirm_copy_delete(target.clone(), model.clone(), window, cx)
+                            }),
+                    )
+            })
+            .collect::<Vec<_>>();
+        Some(
+            v_flex()
+                .mt(space::XL)
+                .gap(space::MD)
+                .child(
+                    v_flex()
+                        .child(field_label(strings::COPIES_TITLE))
+                        .child(muted(strings::COPIES_HELP, cx)),
+                )
+                .children(rows)
+                .when(settings.copy_delete_failed, |this| {
+                    this.child(alert(
+                        "database-copy-error",
+                        strings::COPY_DELETE_FAILED,
+                        cx,
+                    ))
+                })
+                .into_any_element(),
+        )
+    }
+
     /// Placering af data: recordings folder, log folder, crash dumps
     /// (Windows) and, as GPUI extras, the data folder, database state and
     /// whether uninstalling deletes the data (Windows).
@@ -738,7 +821,8 @@ impl Shell {
                     .mt(space::SM)
                     .child(muted(&strings::data_dir(&data_dir), cx)),
             )
-            .child(muted(&strings::database(database), cx));
+            .child(muted(&strings::database(database), cx))
+            .children(self.database_copies(cx));
         if let Some(remove) = model.settings.uninstall_data {
             let switch_model = self.model.clone();
             body = body.child(
@@ -1310,6 +1394,118 @@ fn set_crash_dumps(model: Entity<AppModel>, enabled: bool, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// "Slet kopien …?", styled as the meeting delete dialog.
+fn confirm_copy_delete(
+    copy: DatabaseCopy,
+    model: Entity<AppModel>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let muted_color = palette(cx).muted_foreground;
+    let question = strings::copy_delete_confirm(&format_da::date_time(copy.taken));
+    window.open_dialog(cx, move |dialog, _, _| {
+        let model = model.clone();
+        let folder = copy.folder.clone();
+        dialog
+            .w(crate::theme::sidebar::CONFIRM_DIALOG_WIDTH)
+            .title(
+                div()
+                    .font_family(typography::SERIF)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(typography::XL)
+                    .child(strings::COPY_DELETE),
+            )
+            .child(
+                div()
+                    .pb(space::XL)
+                    .text_color(muted_color)
+                    .child(question.clone()),
+            )
+            .footer(
+                DialogFooter::new()
+                    .gap(space::LG)
+                    .child(
+                        controls::button("copy-delete-cancel", Variant::Ghost)
+                            .label(strings::DIALOG_CANCEL)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        controls::button("copy-delete-confirm", Variant::Danger)
+                            .label(strings::COPY_DELETE)
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                delete_copy(model.clone(), folder.clone(), window, cx);
+                            }),
+                    ),
+            )
+    });
+}
+
+fn delete_copy(model: Entity<AppModel>, folder: PathBuf, window: &mut Window, cx: &mut App) {
+    let (runtime, dir) = model.read_with(cx, |m, _| (m.runtime.clone(), m.app_data_dir.clone()));
+    let Some(dir) = dir else {
+        return;
+    };
+    model.update(cx, |m, cx| {
+        m.settings.copy_delete_pending = true;
+        m.settings.copy_delete_failed = false;
+        cx.notify();
+    });
+    let task = runtime.spawn_blocking(move || {
+        let deleted = copies::delete(&dir, &folder);
+        if let Err(error) = &deleted {
+            log::warn!("Could not delete {}: {error}", folder.display());
+        }
+        (deleted.is_ok(), read_database_copies(&dir))
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let result = task.await;
+            let _ = cx.update(|window, cx| {
+                let deleted = model.update(cx, |m, cx| {
+                    m.settings.copy_delete_pending = false;
+                    let deleted = match result {
+                        Ok((deleted, left)) => {
+                            m.settings.database_copies = left;
+                            deleted
+                        }
+                        Err(_) => false,
+                    };
+                    m.settings.copy_delete_failed = !deleted;
+                    cx.notify();
+                    deleted
+                });
+                if deleted {
+                    window.push_notification(Notification::success(strings::COPY_DELETED), cx);
+                }
+            });
+        })
+        .detach();
+}
+
+/// The copies of the database for the settings page. Blocking.
+pub(crate) fn read_database_copies(app_data_dir: &std::path::Path) -> Vec<DatabaseCopy> {
+    copies::list(app_data_dir).unwrap_or_else(|error| {
+        log::warn!("Could not read the copies of the database: {error}");
+        Vec::new()
+    })
+}
+
+/// Two copies for the screenshots.
+#[cfg(feature = "screenshot-tests")]
+pub(crate) fn fixture_copies() -> Vec<DatabaseCopy> {
+    let copy = |kind, taken: &str, bytes| DatabaseCopy {
+        folder: PathBuf::from("fixtures"),
+        kind,
+        taken: taken.parse().expect("fixture time"),
+        bytes,
+    };
+    vec![
+        copy(CopyKind::BeforeUpgrade, "2026-10-28T08:15:00", 48_600_000),
+        copy(CopyKind::FailedOpen, "2026-09-03T16:40:00", 31_200_000),
+    ]
 }
 
 /// Save whether uninstalling deletes the user's data; the uninstall hook
