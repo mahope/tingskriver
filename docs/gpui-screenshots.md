@@ -94,6 +94,14 @@ token to green, requires a pixel-comparison failure and a difference PNG,
 and restores the exact source bytes in `finally`. Its artifacts are kept
 separately under `target/screenshots/color-mutation/`.
 
+The script gives the whole second run 300 seconds. It renders every screen
+again, so its time grows with the number of fixtures. Measured in CI with 74
+images on 2 January 2027: 181 seconds, of which rendering took about 23 and
+unoptimized PNG and pixel code about 145. `Cargo.toml` therefore builds the
+image crates with optimization in the dev profile, which brought it down to 73
+seconds. If the limit is reached again, look for what became slow before
+raising it.
+
 For an intentional visual change, on the same Linux/Mesa environment as CI:
 
 ```sh
