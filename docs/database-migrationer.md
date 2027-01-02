@@ -47,16 +47,56 @@ ikke kender). Skriv ikke en additiv migration uden mærke, hvis du er i tvivl.
 1. Rul tilbage til en ældre installer. Den ser den nyere database og viser
    fejlsiden ovenfor. Intet er ændret.
 2. Installér den nyeste Tingskriver igen. Databasen åbner som før.
-3. Skal den ældre version bruges alligevel, så start den med en tom
-   datamappe eller en kopi af databasen fra før opdateringen. Kopier
-   `meeting_minutes.sqlite` sammen med eventuelle `-wal`/`-shm`-filer, mens
-   appen er lukket. Møder lavet med den nyere version følger ikke med
-   tilbage.
+3. Skal den ældre version bruges alligevel, så brug kopien fra før
+   opdateringen, se nedenfor.
+
+## Kopien fra før en opgradering
+
+Mangler databasen en migration, tager `database/upgrade_copy.rs` en kopi, før
+skemaet ændres første gang. Kopien ligger i
+
+    %APPDATA%\dk.mahoje.tingskriver\backups\before-upgrade-<fra>-to-<til>\meeting_minutes.sqlite
+
+hvor `<fra>` og `<til>` er den nyeste migration før og efter.
+
+- SQLite skriver selv kopien (`VACUUM INTO`), så ændringer, der kun ligger i en
+  `-wal`, er med. Den skrives i en mappe, der ender på `.partial`, og får først
+  sit navn, når den er kontrolleret: `integrity_check`, samme tabeller og samme
+  antal rækker. En afbrudt kopi ryddes væk ved næste start.
+- Kræver databasens størrelse plus 512 MB fri plads. Er der ikke plads, eller
+  kan kopien ikke laves eller kontrolleres, opdateres databasen ikke, og appen
+  viser hvorfor.
+- En færdig kopi ændres, overskrives og slettes aldrig af appen. Gentages
+  starten efter en mislykket opgradering, bruges den kopi, der er der. Er
+  databasen ændret siden, får den nye kopi et nummer i navnet (`-2`, `-3`).
+- Kopien har også møder, der siden slettes i appen. Slet mappen, når den ikke
+  længere skal bruges.
+- Kun `meeting_minutes.sqlite` kopieres, ikke `dictation.sqlite` eller
+  indstillingsfilerne. Ved flytning fra en gammel `meeting_minutes.db` er den
+  oprindelige fil selv kopien.
+
+### Tilbage til 0.5.2
+
+1. Afslut Tingskriver helt, også fra ikonet ved uret.
+2. Afinstallér Tingskriver med "Slet data ved afinstallation" slået fra, og
+   installér 0.5.2. Start den ikke endnu.
+3. Flyt `meeting_minutes.sqlite` og eventuelle `meeting_minutes.sqlite-wal` og
+   `-shm` fra datamappen til en anden mappe. Gem dem: de har alt, der er lavet
+   siden opdateringen.
+4. Kopiér `meeting_minutes.sqlite` fra mappen `before-upgrade-…` til
+   datamappen, og start 0.5.2.
+
+Møder lavet efter opdateringen er ikke med. Optagelserne i Musik-mappen er
+urørte. 0.5.2 opdaterer sig selv igen, når der ligger en nyere stabil udgave på
+GitHub. Vil man blive på 0.5.2, skal miljøvariablen `TINGSKRIVER_UPDATE_FEED`
+være `off`. Med den nyeste version igen lægges filerne fra punkt 3 tilbage på
+samme måde.
 
 ## Tests
 
 `.github/workflows/upgrade-test.yml` prøver hele vejen på Windows med opdigtede
-data: 0.5.2 opdaterer sig selv, rulles tilbage og opdateres igen. 0.5.2 er fra
+data: 0.5.2 opdaterer sig selv, rulles tilbage, åbner kopien fra før
+opgraderingen og opdateres igen. 0.5.2 er fra
 før forhåndskontrollen, men afviser også den nyere database uden at ændre
 rækkerne.
 
@@ -66,6 +106,12 @@ rækkerne.
   `newer_database_in_wal_mode_is_refused_without_changing_the_file`.
   WAL-testen holder skriveren åben med checkpoint slået fra og kontrollerer
   SHA-256 af database og WAL samt uændrede backups over to åbninger.
+- `every_upgrade_keeps_a_copy_the_older_version_can_open` tager samme vej fra
+  hver ældre version og åbner kopien med kun den versions migreringer.
+  `start_killed_while_copying_is_repaired_by_the_next` slår processen ihjel
+  midt i kopien, og `upgrade_that_keeps_failing_keeps_one_copy_and_points_to_it`
+  starter tre gange på en migration, der fejler. Den fulde disk prøves i
+  `upgrade_copy.rs` på en lille disk, som `rust.yml` opretter.
 - `every_older_schema_version_upgrades_without_losing_rows` bygger en
   database for hvert præfiks af migreringerne (en rigtig gammel version),
   indsætter møder og transskriptioner, åbner med de nyeste migreringer og

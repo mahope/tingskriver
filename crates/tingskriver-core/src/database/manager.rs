@@ -8,6 +8,7 @@ use super::init::{
     backup_after_failure, backup_before_open, kind_from_io, kind_from_migrate, kind_from_sqlx,
     DbFailureInfo, DbFailureKind, DbInitError, BACKUP_DIR, BUSY_TIMEOUT,
 };
+use super::upgrade_copy::keep_copy_before_upgrade;
 
 /// The legacy backend's database, copied on first open when it exists.
 const LEGACY_DATABASE_FILE: &str = "meeting_minutes.db";
@@ -137,7 +138,9 @@ impl DatabaseManager {
     /// again when it opens. On failure without such a copy, the database
     /// (with its `-wal` and `-shm` files) is copied when the kind of failure
     /// calls for it. The error is logged and says what the UI should show.
-    /// Newer databases are refused before copying. Never deletes the
+    /// Newer databases are refused before copying. A database that needs
+    /// migrations is first copied to a folder that is kept, and is not
+    /// migrated without that copy (see `upgrade_copy`). Never deletes the
     /// database or its journals.
     pub async fn open(app_data_dir: &Path) -> std::result::Result<Self, DbInitError> {
         let started = Instant::now();
@@ -170,7 +173,27 @@ impl DatabaseManager {
             )
         })?;
 
-        match Self::open_at(&database_path, &legacy_path, BUSY_TIMEOUT).await {
+        let (upgrade_copy, opened) =
+            match keep_copy_before_upgrade(&database_path, &backup_dir, BUSY_TIMEOUT).await {
+                Ok(copy) => (
+                    copy,
+                    Self::open_at(&database_path, &legacy_path, BUSY_TIMEOUT).await,
+                ),
+                Err(failure) => (
+                    None,
+                    Err(DbInitError::new(
+                        failure.kind,
+                        DbFailureInfo {
+                            detail: failure.detail,
+                            database_path: database_path.clone(),
+                            backup_path: None,
+                            log_path: crate::logging::log_file(),
+                        },
+                    )),
+                ),
+            };
+
+        match opened {
             Ok(db) => {
                 if let Some(copy) = safety_copy {
                     let _ = tokio::task::spawn_blocking(move || copy.discard()).await;
@@ -181,11 +204,23 @@ impl DatabaseManager {
             Err(mut error) => {
                 log::error!("Database failed to open ({:?}): {}", error.kind(), error);
                 match safety_copy {
-                    Some(copy) if error.kind() == DbFailureKind::NewerDatabase => {
+                    // The database is as it was, so this copy is not needed.
+                    Some(copy)
+                        if matches!(
+                            error.kind(),
+                            DbFailureKind::NewerDatabase
+                                | DbFailureKind::NoRoomForUpgradeCopy
+                                | DbFailureKind::UpgradeCopyFailed
+                        ) =>
+                    {
                         let _ = tokio::task::spawn_blocking(move || copy.discard()).await;
                     }
                     // The files as they were before SQLite touched them.
                     Some(copy) => error.set_backup_path(Some(copy.folder().to_path_buf())),
+                    // The copy from before the upgrade is the one to go back to.
+                    None if error.kind() == DbFailureKind::Migration && upgrade_copy.is_some() => {
+                        error.set_backup_path(upgrade_copy);
+                    }
                     None => {
                         error = tokio::task::spawn_blocking(move || {
                             backup_after_failure(&mut error, &backup_dir);
@@ -210,7 +245,7 @@ impl DatabaseManager {
         }
     }
 
-    /// Where copies of databases that failed to open are kept.
+    /// Where copies of databases that failed to open or were upgraded are kept.
     pub fn backup_dir(app_data_dir: &Path) -> PathBuf {
         app_data_dir.join(BACKUP_DIR)
     }

@@ -10,7 +10,7 @@ use sqlx::migrate::Migrator;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, SqliteConnection};
 use tingskriver_core::briefing::{BriefCache, SqliteCache};
-use tingskriver_core::database::init::{DbInitError, BACKUP_DIR};
+use tingskriver_core::database::init::{database_files, DbInitError, BACKUP_DIR};
 use tingskriver_core::database::manager::DatabaseManager;
 use tingskriver_core::database::repositories::meeting::MeetingsRepository;
 use tingskriver_core::paths::DATABASE_FILE;
@@ -170,6 +170,240 @@ async fn every_older_schema_version_upgrades_without_losing_rows() {
                 .unwrap();
         assert_eq!(applied as usize, total, "from {old}");
     }
+}
+
+/// The folders with copies in the data folder `dir`.
+fn copies(dir: &Path) -> Vec<PathBuf> {
+    match std::fs::read_dir(dir.join(BACKUP_DIR)) {
+        Ok(entries) => entries.map(|e| e.unwrap().path()).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Run statements on the database at `path` without opening it as the app.
+async fn execute(path: &Path, statements: &[&str]) {
+    let options = SqliteConnectOptions::new().filename(path);
+    let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
+    for sql in statements {
+        sqlx::query(sql).execute(&mut connection).await.unwrap();
+    }
+    connection.close().await.unwrap();
+}
+
+const MEETING: &str = "INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('m1', 'Ugemøde', datetime('now'), datetime('now'))";
+
+/// Open the copy in `folder` as the version that knew the first `count`
+/// migrations does, and return its meeting titles.
+async fn open_as_older_version(folder: &Path, count: usize) -> Vec<String> {
+    let options = SqliteConnectOptions::new()
+        .filename(folder.join(DATABASE_FILE))
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+    let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
+    migrator_with(count).run(&mut connection).await.unwrap();
+    let titles = sqlx::query_scalar("SELECT title FROM meetings ORDER BY id")
+        .fetch_all(&mut connection)
+        .await
+        .unwrap();
+    connection.close().await.unwrap();
+    titles
+}
+
+#[tokio::test]
+async fn every_upgrade_keeps_a_copy_the_older_version_can_open() {
+    let total = migration_count();
+    for old in 1..total {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DATABASE_FILE);
+        old_database(&path, old).await;
+        execute(&path, &[MEETING]).await;
+
+        DatabaseManager::open(dir.path())
+            .await
+            .unwrap_or_else(|e| panic!("upgrade from {old}: {e}"))
+            .cleanup()
+            .await
+            .unwrap();
+        let kept = copies(dir.path());
+        assert_eq!(kept.len(), 1, "from {old}: {kept:?}");
+
+        // A start with nothing to upgrade leaves it alone.
+        let before = tree(&kept[0]);
+        DatabaseManager::open(dir.path()).await.unwrap();
+        assert_eq!(copies(dir.path()), kept);
+        assert_eq!(tree(&kept[0]), before);
+
+        assert_eq!(
+            open_as_older_version(&kept[0], old).await,
+            ["Ugemøde"],
+            "from {old}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn new_database_gets_no_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    DatabaseManager::open(dir.path()).await.unwrap();
+    assert!(copies(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn copy_has_what_was_only_in_the_journal() {
+    let old = migration_count() - 1;
+    let live = tempfile::tempdir().unwrap();
+    let path = live.path().join(DATABASE_FILE);
+    old_database(&path, old).await;
+    let options = SqliteConnectOptions::new()
+        .filename(&path)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+    let mut writer = SqliteConnection::connect_with(&options).await.unwrap();
+    sqlx::query(MEETING).execute(&mut writer).await.unwrap();
+    // The files as a crash would leave them.
+    let crashed = tempfile::tempdir().unwrap();
+    for file in database_files(&path).iter().filter(|f| f.exists()) {
+        std::fs::copy(file, crashed.path().join(file.file_name().unwrap())).unwrap();
+    }
+    writer.close().await.unwrap();
+
+    DatabaseManager::open(crashed.path()).await.unwrap();
+
+    let kept = copies(crashed.path());
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(open_as_older_version(&kept[0], old).await, ["Ugemøde"]);
+}
+
+#[tokio::test]
+async fn upgrade_that_keeps_failing_keeps_one_copy_and_points_to_it() {
+    let old = migration_count() - 1;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DATABASE_FILE);
+    old_database(&path, old).await;
+    // The newest migration fails: what it makes is there already.
+    let newest = sqlx::migrate!("./migrations").migrations[old]
+        .sql
+        .to_string();
+    sqlx::raw_sql(&newest)
+        .execute(
+            &mut SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&path))
+                .await
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    execute(&path, &[MEETING]).await;
+
+    for _ in 0..3 {
+        let error = DatabaseManager::open(dir.path())
+            .await
+            .err()
+            .expect("the migration must fail");
+        assert!(matches!(error, DbInitError::Migration(_)), "{error:?}");
+        let kept = copies(dir.path());
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(error.backup_path(), Some(kept[0].as_path()));
+    }
+}
+
+#[tokio::test]
+async fn no_copy_means_no_upgrade() {
+    let old = migration_count() - 1;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DATABASE_FILE);
+    old_database(&path, old).await;
+    execute(&path, &[MEETING]).await;
+    // A file where the folder with copies should be.
+    std::fs::write(dir.path().join(BACKUP_DIR), b"").unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    let error = DatabaseManager::open(dir.path())
+        .await
+        .err()
+        .expect("must not upgrade");
+
+    assert!(
+        matches!(error, DbInitError::UpgradeCopyFailed(_)),
+        "{error:?}"
+    );
+    assert!(
+        error.summary_da().contains("kopi af dine møder"),
+        "{}",
+        error.summary_da()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    // With the obstacle gone the next start upgrades.
+    std::fs::remove_file(dir.path().join(BACKUP_DIR)).unwrap();
+    DatabaseManager::open(dir.path()).await.unwrap();
+    assert_eq!(copies(dir.path()).len(), 1);
+}
+
+const OPEN_HELPER_ENV: &str = "TINGSKRIVER_TEST_OPEN_DIR";
+
+/// Opens the data folder in a process of its own, so the test below can kill
+/// it. Does nothing in a normal test run.
+#[tokio::test]
+#[ignore = "helper for start_killed_while_copying_is_repaired_by_the_next"]
+async fn open_helper_process() {
+    if let Some(dir) = std::env::var_os(OPEN_HELPER_ENV) {
+        DatabaseManager::open(Path::new(&dir)).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn start_killed_while_copying_is_repaired_by_the_next() {
+    let old = migration_count() - 1;
+    let mut killed_while_copying = false;
+    // The process may finish its copy before it is killed; then try again.
+    for _ in 0..5 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DATABASE_FILE);
+        old_database(&path, old).await;
+        execute(
+            &path,
+            &[
+                MEETING,
+                // Some 60 MB, so copying takes a while.
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+                 INSERT INTO transcripts (id, meeting_id, transcript, timestamp)
+                 SELECT 't' || i, 'm1', hex(zeroblob(15000)), '' FROM n",
+            ],
+        )
+        .await;
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "open_helper_process", "--ignored"])
+            .env(OPEN_HELPER_ENV, dir.path())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let writing = |dir: &Path| {
+            copies(dir).iter().any(|folder| {
+                std::fs::metadata(folder.join(DATABASE_FILE)).is_ok_and(|file| file.len() > 0)
+            })
+        };
+        while child.try_wait().unwrap().is_none() && !writing(dir.path()) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = child.kill();
+        child.wait().unwrap();
+        let left: Vec<_> = copies(dir.path());
+        killed_while_copying = left.len() == 1 && left[0].to_string_lossy().ends_with(".partial");
+
+        // Whenever it stopped, the next start upgrades, and the one copy
+        // left is whole.
+        let db = DatabaseManager::open(dir.path()).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcripts")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(count, 2000);
+        let kept = copies(dir.path());
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(!kept[0].to_string_lossy().ends_with(".partial"), "{kept:?}");
+        assert_eq!(open_as_older_version(&kept[0], old).await, ["Ugemøde"]);
+        if killed_while_copying {
+            break;
+        }
+    }
+    assert!(killed_while_copying, "the copy was never interrupted");
 }
 
 /// The newest migrations (search index, note blocks) on a database with

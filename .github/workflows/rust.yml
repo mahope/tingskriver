@@ -266,6 +266,19 @@ jobs:
       - name: Test tingskriver-core
         run: .github/scripts/annotate-errors.sh cargo test --locked -p tingskriver-core
 
+      # The copy kept before an upgrade must not leave half a file on a full
+      # disk. The test needs a real one; without it it does nothing.
+      - name: Test the copy before an upgrade on a full disk
+        run: |
+          set -euo pipefail
+          disk="$RUNNER_TEMP/small-disk"
+          mkdir -p "$disk"
+          sudo mount -t tmpfs -o "size=1m,uid=$(id -u)" tmpfs "$disk"
+          TINGSKRIVER_TEST_SMALL_DISK="$disk" cargo test --locked -p tingskriver-core --lib -- \
+            --nocapture disk_that_runs_full_while_copying | tee "$RUNNER_TEMP/full-disk.log"
+          sudo umount "$disk"
+          grep -q "the disk ran full" "$RUNNER_TEMP/full-disk.log"
+
       - name: Test MCP stdio server
         run: .github/scripts/annotate-errors.sh cargo test --locked -p tingskriver-mcp
       - name: Verify core I/O lint rejects blocking calls

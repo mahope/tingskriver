@@ -147,6 +147,16 @@ impl DbFailure {
                 "Databasen er oprettet af en nyere Tingskriver. Opdatér Tingskriver.",
                 "Dine møder er urørte, og databasen er ikke ændret. Installér den nyeste Tingskriver, og start den igen.",
             )
+        } else if lower.contains("no room for a copy") {
+            (
+                "Der er ikke plads til en kopi af dine møder før opdateringen.",
+                "Dine møder er urørte, og databasen er ikke opdateret. Frigør plads på disken, og prøv igen.",
+            )
+        } else if lower.contains("could not copy the database before the upgrade") {
+            (
+                "Tingskriver kunne ikke tage en kopi af dine møder før opdateringen.",
+                "Dine møder er urørte, og databasen er ikke opdateret. Prøv igen. Sker det igen, så send logfilen til udvikleren.",
+            )
         } else if lower.contains("locked") || lower.contains("busy") {
             (
                 "Databasen er låst af et andet program.",
@@ -316,6 +326,14 @@ mod tests {
             (
                 "database was created by a newer version: migrations unknown to this version: [1]",
                 "nyere Tingskriver",
+            ),
+            (
+                "no room for a copy of the database before the upgrade: database or disk is full",
+                "ikke plads til en kopi",
+            ),
+            (
+                "could not copy the database before the upgrade: Access is denied. (os error 5)",
+                "kunne ikke tage en kopi",
             ),
             ("Permission denied (os error 13)", "adgang"),
             ("something else", "kunne ikke åbnes"),
