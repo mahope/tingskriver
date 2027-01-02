@@ -211,6 +211,65 @@ async fn diarization_only_where_supported_and_missing_speakers_are_flagged() {
     assert!(!requests[1].contains("name=\"diarize\""));
 }
 
+#[tokio::test]
+async fn gpt_transcribe_gets_its_own_language_field_and_no_timestamps() {
+    let server = FakeServer::start(vec![Reply::ok(
+        r#"{"text":"Hej.","languages":[{"code":"da"}]}"#,
+    )])
+    .await;
+    let mut openai = link("openai", &server.base_url, Some("k"));
+    openai.model = "gpt-transcribe".into();
+    let result = client::transcribe(&http(), &openai, &wav_request())
+        .await
+        .unwrap();
+    assert_eq!(result.text, "Hej.");
+
+    let timestamps = TranscriptionRequest {
+        timestamps: true,
+        ..wav_request()
+    };
+    assert!(matches!(
+        client::transcribe(&http(), &openai, &timestamps).await,
+        Err(ProviderError::Config { .. })
+    ));
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1, "no audio is sent when it cannot be used");
+    assert!(field(&requests[0], "languages[]", "da"));
+    assert!(!requests[0].contains("name=\"language\""));
+    assert!(field(&requests[0], "response_format", "json"));
+}
+
+#[tokio::test]
+async fn a_saved_file_with_retired_openai_models_loads_with_the_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = ProviderService::new(dir.path(), Arc::new(MemoryKeyStore::default()));
+    let mut old = ProvidersConfig::default();
+    let openai = old.provider_mut(OPENAI_ID).unwrap();
+    openai.chat_model = Some("gpt-4o-mini".into());
+    openai.transcription_model = Some("whisper-1".into());
+    old.functions.insert(
+        Function::Summary,
+        vec![ChainLink::new(OPENAI_ID).with_model("gpt-4o")],
+    );
+    service.save(&old).unwrap();
+
+    let config = service.load_or_migrate(None, None).await.unwrap();
+    let models = |f| {
+        service
+            .resolve(&config, f)
+            .iter()
+            .map(|l| l.model.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(models(Function::Summary), ["gpt-6-luna"]);
+    let openai = config.provider(OPENAI_ID).unwrap();
+    assert_eq!(openai.chat_model.as_deref(), Some("gpt-6-luna"));
+    assert_eq!(
+        openai.transcription_model.as_deref(),
+        Some("gpt-transcribe")
+    );
+}
+
 // -- contract: error classes -----------------------------------------------
 
 #[tokio::test]
@@ -949,7 +1008,8 @@ async fn legacy_settings_migrate_without_loss() {
     assert_eq!(ids(Function::Summary), ["openai", "local"]);
     assert_eq!(
         config.chain(Function::Summary)[0].model.as_deref(),
-        Some("gpt-4o-2024-11-20")
+        Some("gpt-6-luna"),
+        "the fixture's gpt-4o snapshot is replaced on the way"
     );
     assert_eq!(ids(Function::Assistant), ids(Function::Summary));
     assert_eq!(
@@ -958,7 +1018,7 @@ async fn legacy_settings_migrate_without_loss() {
     );
     assert_eq!(
         config.chain(Function::Transcription)[0].model.as_deref(),
-        Some("whisper-1")
+        Some("gpt-transcribe")
     );
     assert_eq!(ids(Function::Dictation), ["syv-ai", "local"]);
     assert_eq!(config.chain(Function::Dictation)[0].timeout_ms, Some(1800));

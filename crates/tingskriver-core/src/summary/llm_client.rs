@@ -531,7 +531,7 @@ async fn generate_completion(
 
     // Build request body based on provider
     let request_body = if provider != &LLMProvider::Claude {
-        build_openai_compat_chat_body(
+        let mut body = build_openai_compat_chat_body(
             provider,
             model_name,
             system_prompt,
@@ -539,7 +539,9 @@ async fn generate_completion(
             max_tokens,
             temperature,
             top_p,
-        )
+        );
+        crate::providers::openai_models::adapt_chat_body(&api_url, &mut body);
+        body
     } else {
         serde_json::json!(ClaudeRequest {
             system: system_prompt.to_string(),

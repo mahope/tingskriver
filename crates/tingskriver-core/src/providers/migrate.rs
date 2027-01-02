@@ -19,6 +19,7 @@ use super::model::{
     self, custom_provider, key_target, ollama_provider, ChainLink, ChatOptions, Function, Provider,
     ProviderKind, ProvidersConfig, LOCAL_ID, OPENAI_BASE_URL, OPENAI_ID, SYV_BASE_URL, SYV_ID,
 };
+use super::openai_models;
 use super::secrets::{ApiKey, KeyStore};
 use crate::dictation::settings::{DictationSettings, SYV_DEFAULT_MODEL};
 
@@ -183,8 +184,8 @@ pub fn plan(legacy: &LegacySettings, dictation: Option<&DictationSettings>) -> M
                 name: name.to_string(),
                 kind: ProviderKind::OpenAi,
                 base_url: OPENAI_BASE_URL.to_string(),
-                transcription_model: Some("whisper-1".to_string()),
-                chat_model: Some("gpt-4o-mini".to_string()),
+                transcription_model: Some(openai_models::DEFAULT_TRANSCRIPTION_MODEL.to_string()),
+                chat_model: Some(openai_models::DEFAULT_CHAT_MODEL.to_string()),
                 diarization: false,
                 chat_options: ChatOptions::default(),
             },
@@ -368,6 +369,7 @@ pub fn plan(legacy: &LegacySettings, dictation: Option<&DictationSettings>) -> M
         plan_dictation(&mut p, d);
     }
     drop_invalid(&mut p);
+    openai_models::update_config(&mut p.config);
 
     MigrationPlan {
         config: p.config,

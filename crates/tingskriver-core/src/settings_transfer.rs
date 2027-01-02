@@ -195,9 +195,10 @@ impl SettingsSnapshot {
 
     pub fn import_json(json: &str) -> Result<Self, String> {
         // Never echo input (it may contain credentials from another format).
-        let snapshot: Self =
+        let mut snapshot: Self =
             serde_json::from_str(json).map_err(|_| "Ugyldig indstillingsfil".to_string())?;
         snapshot.validate()?;
+        crate::providers::openai_models::update_config(&mut snapshot.providers);
         Ok(snapshot)
     }
 

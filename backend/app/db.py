@@ -610,7 +610,7 @@ class DatabaseManager:
                         await conn.execute(f"""
                             INSERT INTO settings (id, provider, model, whisperModel, {api_key_name})
                             VALUES (?, ?, ?, ?, ?)
-                        """, ('1', 'openai', 'gpt-4o-2024-11-20', 'large-v3', api_key))
+                        """, ('1', 'openai', 'gpt-6-luna', 'large-v3', api_key))
                         
                     await conn.commit()
                     logger.info(f"Successfully saved API key for provider: {provider}")
