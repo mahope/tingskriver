@@ -9,7 +9,7 @@ use tingskriver_app::{
     assets,
     startup::DbState,
     theme,
-    ui::{FixtureVariant, Page, Shell},
+    ui::{self, FixtureVariant, Page, Shell},
 };
 
 type ContextType = gpui::HeadlessAppContext;
@@ -74,6 +74,46 @@ fn about_sections_open_with_enter(runtime: &tokio::runtime::Runtime) -> Result<(
     Ok(())
 }
 
+/// Recorder, tray and importer reach the main window from outside it. That
+/// used to borrow the window's root, which the notification then read: GPUI
+/// panicked and the app ended, also when a recording started (#311).
+fn the_main_window_can_be_reached_from_outside(runtime: &tokio::runtime::Runtime) -> Result<()> {
+    let mut cx = context();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        assets::register_fonts(cx);
+        theme::apply(ThemeMode::Light, cx);
+    });
+    let mut shell = None;
+    let build = |window: &mut gpui::Window, cx: &mut gpui::App| {
+        let view = Shell::fixture(
+            Page::Home,
+            DbState::NotCreated,
+            FixtureVariant::Plain,
+            runtime.handle().clone(),
+            window,
+            cx,
+        );
+        shell = Some(view.clone());
+        cx.new(|cx| Root::new(view, window, cx))
+    };
+    let window = cx.open_window(size(px(1100.0), px(760.0)), build)?;
+    cx.run_until_parked();
+    let shell = shell.context("The window was built without a shell")?;
+    cx.update(|cx| ui::fixture_main_window(&shell, window.into(), cx));
+    cx.update(ui::fixture_reach_main_window);
+    cx.run_until_parked();
+    cx.update(|cx| crate::native::draw_frame(window.into(), cx))?;
+    let shown = cx.update_window(window.into(), |_, window, cx| {
+        window.notifications(cx).len()
+    })?;
+    if shown != 3 {
+        bail!("The main window shows {shown} of 3 notifications");
+    }
+    cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let update = args == ["--update"];
@@ -95,6 +135,7 @@ pub fn run() -> Result<()> {
     }
     let runtime = tokio::runtime::Runtime::new()?;
     about_sections_open_with_enter(&runtime)?;
+    the_main_window_can_be_reached_from_outside(&runtime)?;
     let mut failures = Vec::new();
     let mut light_images = std::collections::HashMap::new();
     // Page::ALL is also the navigation source, so new pages cannot silently
