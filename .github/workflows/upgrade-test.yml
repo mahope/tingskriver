@@ -11,7 +11,7 @@ on:
       - 'installer/upgrade*'
       - 'scripts/tests/test_upgrade_data.py'
       - 'crates/tingskriver-core/migrations/**'
-      - 'crates/tingskriver-core/src/database/manager.rs'
+      - 'crates/tingskriver-core/src/database/*.rs'
       - 'crates/tingskriver-app/src/update.rs'
       - '.github/workflows/upgrade-test.yml'
   workflow_dispatch:

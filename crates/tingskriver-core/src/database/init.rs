@@ -56,6 +56,14 @@ pub enum DbInitError {
     /// left untouched.
     #[error("database was created by a newer version: {}", .0.detail)]
     NewerDatabase(DbFailureInfo),
+    /// The copy kept before an upgrade does not fit on the disk. The
+    /// upgrade has not started.
+    #[error("no room for a copy of the database before the upgrade: {}", .0.detail)]
+    NoRoomForUpgradeCopy(DbFailureInfo),
+    /// The copy kept before an upgrade could not be made or checked. The
+    /// upgrade has not started.
+    #[error("could not copy the database before the upgrade: {}", .0.detail)]
+    UpgradeCopyFailed(DbFailureInfo),
     /// Anything else: no access to the folder, file cannot be created, ...
     #[error("database could not be opened: {}", .0.detail)]
     Other(DbFailureInfo),
@@ -70,6 +78,10 @@ pub enum DbFailureKind {
     Migration,
     /// The database has migrations this build does not know.
     NewerDatabase,
+    /// Not enough free space for the copy kept before an upgrade.
+    NoRoomForUpgradeCopy,
+    /// The copy kept before an upgrade could not be made or checked.
+    UpgradeCopyFailed,
     Other,
 }
 
@@ -81,6 +93,8 @@ impl DbInitError {
             DbFailureKind::DiskFull => Self::DiskFull(info),
             DbFailureKind::Migration => Self::Migration(info),
             DbFailureKind::NewerDatabase => Self::NewerDatabase(info),
+            DbFailureKind::NoRoomForUpgradeCopy => Self::NoRoomForUpgradeCopy(info),
+            DbFailureKind::UpgradeCopyFailed => Self::UpgradeCopyFailed(info),
             DbFailureKind::Other => Self::Other(info),
         }
     }
@@ -92,6 +106,8 @@ impl DbInitError {
             Self::DiskFull(_) => DbFailureKind::DiskFull,
             Self::Migration(_) => DbFailureKind::Migration,
             Self::NewerDatabase(_) => DbFailureKind::NewerDatabase,
+            Self::NoRoomForUpgradeCopy(_) => DbFailureKind::NoRoomForUpgradeCopy,
+            Self::UpgradeCopyFailed(_) => DbFailureKind::UpgradeCopyFailed,
             Self::Other(_) => DbFailureKind::Other,
         }
     }
@@ -103,6 +119,8 @@ impl DbInitError {
             | Self::DiskFull(info)
             | Self::Migration(info)
             | Self::NewerDatabase(info)
+            | Self::NoRoomForUpgradeCopy(info)
+            | Self::UpgradeCopyFailed(info)
             | Self::Other(info) => info,
         }
     }
@@ -114,6 +132,8 @@ impl DbInitError {
             | Self::DiskFull(info)
             | Self::Migration(info)
             | Self::NewerDatabase(info)
+            | Self::NoRoomForUpgradeCopy(info)
+            | Self::UpgradeCopyFailed(info)
             | Self::Other(info) => info,
         }
     }
@@ -148,6 +168,12 @@ impl DbInitError {
             DbFailureKind::NewerDatabase => {
                 "Databasen er oprettet af en nyere Tingskriver. Opdatér Tingskriver."
             }
+            DbFailureKind::NoRoomForUpgradeCopy => {
+                "Der er ikke plads til en kopi af dine møder før opdateringen."
+            }
+            DbFailureKind::UpgradeCopyFailed => {
+                "Tingskriver kunne ikke tage en kopi af dine møder før opdateringen."
+            }
             DbFailureKind::Other => "Databasen kunne ikke åbnes.",
         }
     }
@@ -173,6 +199,12 @@ impl DbInitError {
             }
             DbFailureKind::NewerDatabase => {
                 "Dine møder er urørte, og databasen er ikke ændret. Installér den nyeste Tingskriver, og start den igen. Du kan også bruge en ældre kopi fra mappen med sikkerhedskopier, hvis du bevidst har rullet tilbage."
+            }
+            DbFailureKind::NoRoomForUpgradeCopy => {
+                "Dine møder er urørte, og databasen er ikke opdateret. Frigør plads på disken, og start Tingskriver igen."
+            }
+            DbFailureKind::UpgradeCopyFailed => {
+                "Dine møder er urørte, og databasen er ikke opdateret. Start Tingskriver igen. Sker det igen, så send logfilen til udvikleren."
             }
             DbFailureKind::Other => {
                 "Tjek at mappen ikke er skrivebeskyttet, og start Tingskriver igen. Sker det igen, så send logfilen til udvikleren."
@@ -256,12 +288,20 @@ pub fn kind_from_migrate(error: &sqlx::migrate::MigrateError) -> DbFailureKind {
     }
 }
 
+/// The migration versions an existing database has applied that this build
+/// does not know, see [`applied_migrations`].
+pub async fn unknown_applied_migrations(database_path: &Path, known: &[i64]) -> Option<Vec<i64>> {
+    let mut unknown = applied_migrations(database_path).await?;
+    unknown.retain(|version| !known.contains(version));
+    unknown.sort_unstable();
+    Some(unknown)
+}
+
 /// Look into an existing database without changing it, and return the
-/// migration versions it has applied that this build does not know. Opens the
-/// file read-only in the journal mode it already has (so SQLite has nothing
+/// migration versions it has applied. Opens the file read-only in the journal mode it already has (so SQLite has nothing
 /// to convert) and never runs a migration. Errors (no table yet, locked,
 /// damaged) give `None`: the normal open reports those with their own kind.
-pub async fn unknown_applied_migrations(database_path: &Path, known: &[i64]) -> Option<Vec<i64>> {
+pub(crate) async fn applied_migrations(database_path: &Path) -> Option<Vec<i64>> {
     use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
     use sqlx::{Connection, SqliteConnection};
 
@@ -291,10 +331,7 @@ pub async fn unknown_applied_migrations(database_path: &Path, known: &[i64]) -> 
     // open, and `immutable` reads it without SQLite creating `-shm` and
     // `-wal` next to it. With either present the file is opened normally
     // (read-only) so the committed data in them is seen.
-    let [_, wal, _, journal] = database_files(database_path);
-    // A failed check counts as "present": the safe, non-immutable way.
-    let wal_present = tokio::fs::try_exists(&wal).await.unwrap_or(true);
-    let journal_present = tokio::fs::try_exists(&journal).await.unwrap_or(true);
+    let (wal_present, journal_present) = journals_present(database_path).await;
     let closed_cleanly = !wal_present && !journal_present;
     let options = SqliteConnectOptions::new()
         .filename(database_path)
@@ -311,16 +348,21 @@ pub async fn unknown_applied_migrations(database_path: &Path, known: &[i64]) -> 
         .fetch_all(&mut connection)
         .await;
     let _ = connection.close().await;
-    let mut unknown: Vec<i64> = applied
+    applied
         .map_err(|error| {
             log::warn!("Cannot check database migrations (query): {error}");
         })
-        .ok()?
-        .into_iter()
-        .filter(|version| !known.contains(version))
-        .collect();
-    unknown.sort_unstable();
-    Some(unknown)
+        .ok()
+}
+
+/// Whether there is a `-wal` and a `-journal` next to the database. A failed
+/// check counts as "present": the safe, non-immutable way to open it.
+pub(crate) async fn journals_present(database_path: &Path) -> (bool, bool) {
+    let [_, wal, _, journal] = database_files(database_path);
+    (
+        tokio::fs::try_exists(&wal).await.unwrap_or(true),
+        tokio::fs::try_exists(&journal).await.unwrap_or(true),
+    )
 }
 
 /// Last resort when an error carries no code: SQLite's own messages.
@@ -415,7 +457,7 @@ fn copy_database(database_path: &Path, backup_root: &Path) -> io::Result<Option<
 
 /// Total size of the database file and its journals.
 #[allow(clippy::disallowed_methods)] // Synchronous disk worker.
-fn database_size(database_path: &Path) -> u64 {
+pub(crate) fn database_size(database_path: &Path) -> u64 {
     database_files(database_path)
         .iter()
         .filter_map(|file| fs::metadata(file).ok())
@@ -425,11 +467,11 @@ fn database_size(database_path: &Path) -> u64 {
 
 /// Free space kept after a safety copy, so the copy never takes the last
 /// room a recording or SQLite itself needs.
-const SAFETY_COPY_HEADROOM: u64 = 512 * 1024 * 1024;
+pub(crate) const SAFETY_COPY_HEADROOM: u64 = 512 * 1024 * 1024;
 
 /// Whether a copy of `needed` bytes fits on a disk with `available` bytes
 /// free. Unknown free space allows the copy; a failing copy is cleaned up.
-fn room_for_copy(needed: u64, available: Option<u64>) -> bool {
+pub(crate) fn room_for_copy(needed: u64, available: Option<u64>) -> bool {
     available.map_or(true, |available| {
         needed
             .checked_add(SAFETY_COPY_HEADROOM)
@@ -612,6 +654,11 @@ mod tests {
             (DbFailureKind::Corrupt, "corrupt"),
             (DbFailureKind::DiskFull, "disk is full"),
             (DbFailureKind::Migration, "migrat"),
+            (DbFailureKind::NoRoomForUpgradeCopy, "no room for a copy"),
+            (
+                DbFailureKind::UpgradeCopyFailed,
+                "could not copy the database before the upgrade",
+            ),
         ];
         for (kind, word) in cases {
             let error = DbInitError::new(kind, info("x"));
@@ -624,6 +671,8 @@ mod tests {
     fn locks_and_full_disks_are_not_copied() {
         assert!(!DbInitError::new(DbFailureKind::Locked, info("x")).wants_backup());
         assert!(!DbInitError::new(DbFailureKind::DiskFull, info("x")).wants_backup());
+        assert!(!DbInitError::new(DbFailureKind::NoRoomForUpgradeCopy, info("x")).wants_backup());
+        assert!(!DbInitError::new(DbFailureKind::UpgradeCopyFailed, info("x")).wants_backup());
         assert!(DbInitError::new(DbFailureKind::Corrupt, info("x")).wants_backup());
         assert!(DbInitError::new(DbFailureKind::Migration, info("x")).wants_backup());
     }

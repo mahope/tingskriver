@@ -10,7 +10,8 @@
      at the next start.
   3. Uninstall, install the published version again and start it on the newer
      database, as a user who wants to go back would.
-  4. Install this build again.
+  4. Start the published version on the copy this build kept of the database.
+  5. Put the newer database back and install this build again.
   After every step installer/upgrade_data.py compares each row and file.
   Refuses to run on a machine that has the app or its data.
 #>
@@ -31,6 +32,7 @@ $exe = Join-Path $installDir 'current\tingskriver-app.exe'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TingskriverApp'
 $dataDir = Join-Path $env:APPDATA 'dk.mahoje.tingskriver'
 $logFile = Join-Path $env:LOCALAPPDATA 'dk.mahoje.tingskriver\logs\tingskriver-app.log'
+$backups = Join-Path $dataDir 'backups'
 $recordings = Join-Path ([Environment]::GetFolderPath('MyMusic')) 'tingskriver-recordings'
 $newMigrations = Join-Path $PSScriptRoot '..\crates\tingskriver-core\migrations'
 $dataScript = Join-Path $PSScriptRoot 'upgrade_data.py'
@@ -93,6 +95,22 @@ function Invoke-Data([string[]] $arguments) {
   if ($LASTEXITCODE -ne 0) { Fail "upgrade_data.py $($arguments[0]) failed" }
 }
 
+# The one copy of the database from before the upgrade.
+function Get-UpgradeCopy {
+  $folders = @(Get-ChildItem $backups -Directory)
+  if ($folders.Count -ne 1 -or $folders[0].Name -notmatch '^before-upgrade-\d+-to-\d+$') {
+    Fail "Expected one copy from before the upgrade, found: $($folders.Name -join ', ')"
+  }
+  return Join-Path $folders[0].FullName 'meeting_minutes.sqlite'
+}
+
+# Moves the database, with its -wal and -shm files, as the guide in
+# docs/database-migrationer.md says.
+function Move-Database([string] $from, [string] $to) {
+  New-Item -ItemType Directory -Force -Path $to | Out-Null
+  Get-ChildItem $from -File -Filter 'meeting_minutes.sqlite*' | Move-Item -Destination $to
+}
+
 try {
   foreach ($path in @($installDir, $uninstallKey, $dataDir, $recordings, (Join-Path $env:LOCALAPPDATA 'Tingskriver'))) {
     if (Test-Path $path) { Fail "$path exists. Run this on a clean runner or VM." }
@@ -119,6 +137,8 @@ try {
   Start-App 'Database opened' 60 | Out-Null
   Stop-App
   Invoke-Data @('check', '--migrations', $newMigrations, '--model', 'gpt-6-luna')
+  $copy = Get-UpgradeCopy
+  $copyHash = (Get-FileHash $copy).Hash
 
   Write-Host "== 3. Back to $OldVersion"
   Uninstall
@@ -132,13 +152,24 @@ try {
   Stop-App
   Invoke-Data @('check', '--migrations', $newMigrations)
 
-  Write-Host "== 4. $NewVersion again"
+  Write-Host "== 4. $OldVersion on the copy from before the upgrade"
+  $aside = Join-Path $env:TEMP 'tingskriver-newer-database'
+  Move-Database $dataDir $aside
+  Copy-Item $copy -Destination $dataDir
+  Start-App 'Database opened' 60 | Out-Null
+  Stop-App
+  Invoke-Data @('check', '--migrations', $OldMigrations, '--model', 'gpt-4o-2024-11-20')
+
+  Write-Host "== 5. The newer database and $NewVersion again"
+  Move-Database $dataDir (Join-Path $env:TEMP 'tingskriver-older-database')
+  Move-Database $aside $dataDir
   Uninstall
   Install $newSetup
   $log = Start-App 'Database opened' 60
   if (-not $log.Contains("Tingskriver $NewVersion (GPUI) starting")) { Fail "The installed app is not $NewVersion" }
   Stop-App
   Invoke-Data @('check', '--migrations', $newMigrations, '--model', 'gpt-6-luna')
+  if ((Get-FileHash (Get-UpgradeCopy)).Hash -ne $copyHash) { Fail 'The copy from before the upgrade was changed' }
 
   Write-Host "UPGRADE TEST PASSED ($OldVersion -> $NewVersion -> $OldVersion -> $NewVersion)"
   exit 0
