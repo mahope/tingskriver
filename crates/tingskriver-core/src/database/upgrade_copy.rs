@@ -24,7 +24,7 @@ use super::init::{
 use crate::providers::migrate::{SUMMARY_KEY_COLUMNS, TRANSCRIPT_KEY_COLUMNS};
 
 pub(crate) const PREFIX: &str = "before-upgrade-";
-const PARTIAL: &str = ".partial";
+pub(crate) const PARTIAL: &str = ".partial";
 const MB: u64 = 1024 * 1024;
 
 /// Why there is no copy, and so no upgrade.

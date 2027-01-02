@@ -93,6 +93,8 @@ hvor `<fra>` og `<til>` er den nyeste migration før og efter.
 4. Kopiér `meeting_minutes.sqlite` fra mappen `before-upgrade-…` til
    datamappen, og start 0.5.2.
 
+Modelvalget i `providers.json` er ikke skiftet tilbage. 0.5.2 kan ikke bruge de
+nye OpenAI-modeller, og de gamle lukker 14/1-2027.
 Møder lavet efter opdateringen er ikke med. Optagelserne i Musik-mappen er
 urørte. 0.5.2 opdaterer sig selv igen, når der ligger en nyere stabil udgave på
 GitHub. Vil man blive på 0.5.2, skal miljøvariablen `TINGSKRIVER_UPDATE_FEED`

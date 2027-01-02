@@ -161,7 +161,10 @@ catalogue! {
     COPIES_HELP = "Tingskriver tager en kopi, før en opdatering ændrer databasen, så du kan gå tilbage til den forrige version. Kopierne har også de møder, du siden har slettet.";
     COPY_BEFORE_UPGRADE = "Fra før en opdatering";
     COPY_FAILED_OPEN = "Taget, da databasen ikke kunne åbnes";
+    COPY_UNFINISHED = "Ufærdig kopi, som ikke kan bruges";
     COPY_DETAILS = "{date}. Fylder {size}.";
+    COPY_DETAILS_UNREADABLE = "{value}. Kan ikke læses.";
+    COPIES_UNREADABLE = "Mappen med kopier af databasen kunne ikke læses. Der kan ligge kopier med dine møder i datamappen.";
     COPY_DELETE = "Slet kopien";
     COPY_DELETE_LABEL = "Slet kopien fra {value}";
     COPY_DELETE_CONFIRM = "Vil du slette kopien fra {value}? Dine møder i Tingskriver bliver ikke slettet, men du kan ikke længere bruge kopien til at gå tilbage til en tidligere version.";
@@ -626,6 +629,7 @@ parameterized! {
     meeting_rename_label => MEETING_RENAME_LABEL;
     meeting_delete_label => MEETING_DELETE_LABEL;
     meeting_delete_confirm_copy => MEETING_DELETE_CONFIRM_COPY;
+    copy_details_unreadable => COPY_DETAILS_UNREADABLE;
     copy_delete_label => COPY_DELETE_LABEL;
     copy_delete_confirm => COPY_DELETE_CONFIRM;
     search_no_match => SEARCH_NO_MATCH;

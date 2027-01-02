@@ -24,7 +24,7 @@ Alle skifter til den billigste af de nye, så en opdatering ikke vælger en dyre
 
 ## Gemte valg
 
-- Et gemt valg af en model på listen skiftes, når appen starter (`settings` og `transcript_settings`) eller læser `providers.json`.
+- Et gemt valg af en model på listen skiftes, når appen starter: `settings` og `transcript_settings` i databasen og `providers.json`.
 - Et tomt valg bliver ved med at være tomt og følger udbyderens standard.
 - En egen model (fx `ft:…`) eller en model, der ikke står på listen, røres ikke. En `ft:`-model lukker sammen med sin grundmodel, og så skal brugeren selv vælge en ny.
 - Samme modelnavn hos en anden udbyder (OpenRouter, Azure, egen server) røres ikke. Kun adresser under `api.openai.com` tæller.

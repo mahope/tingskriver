@@ -433,8 +433,9 @@ fn copy_database(database_path: &Path, backup_root: &Path) -> io::Result<Option<
     // Copy into a temporary folder and rename it at the end, so a copy that
     // fails halfway (full disk) is never mistaken for a complete backup.
     let partial = backup_root.join(format!(
-        "{}.partial",
-        folder.file_name().unwrap_or_default().to_string_lossy()
+        "{}{}",
+        folder.file_name().unwrap_or_default().to_string_lossy(),
+        super::upgrade_copy::PARTIAL
     ));
     if partial.exists() {
         fs::remove_dir_all(&partial)?;

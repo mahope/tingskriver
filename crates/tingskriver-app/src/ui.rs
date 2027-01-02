@@ -318,7 +318,7 @@ pub fn load_database(cx: &mut App) {
                 .spawn_blocking(move || crate::pages::settings::read_database_copies(&dir))
                 .await
                 .unwrap_or_default(),
-            None => Vec::new(),
+            None => Some(Vec::new()),
         };
         let sharing_meetings = if let DbState::Ready(db) = &state {
             let pool = db.pool().clone();
@@ -345,7 +345,7 @@ pub fn load_database(cx: &mut App) {
             m.mcp_controls = mcp_controls;
             m.mcp_log = mcp_log;
             m.mcp_running = mcp_running;
-            m.settings.database_copies = database_copies;
+            m.settings.set_database_copies(database_copies);
             m.sharing_meetings = sharing_meetings;
             cx.notify();
         });

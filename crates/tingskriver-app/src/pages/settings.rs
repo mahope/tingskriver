@@ -123,6 +123,7 @@ pub(crate) struct SettingsModel {
     /// Copies of the database in the data folder, newest first. Read when
     /// the database has opened and after one is deleted.
     pub(crate) database_copies: Vec<DatabaseCopy>,
+    pub(crate) copies_unreadable: bool,
     pub(crate) copy_delete_pending: bool,
     pub(crate) copy_delete_failed: bool,
 }
@@ -138,6 +139,12 @@ impl SettingsModel {
             notifications_unreadable: read.is_err(),
             ..Default::default()
         }
+    }
+
+    /// `None`: they could not be read.
+    pub(crate) fn set_database_copies(&mut self, copies: Option<Vec<DatabaseCopy>>) {
+        self.copies_unreadable = copies.is_none();
+        self.database_copies = copies.unwrap_or_default();
     }
 
     pub(crate) fn load() -> Self {
@@ -643,7 +650,10 @@ impl Shell {
     /// when there are none.
     fn database_copies(&self, cx: &App) -> Option<AnyElement> {
         let settings = &self.model.read(cx).settings;
-        if settings.database_copies.is_empty() && !settings.copy_delete_failed {
+        if settings.database_copies.is_empty()
+            && !settings.copy_delete_failed
+            && !settings.copies_unreadable
+        {
             return None;
         }
         let pending = settings.copy_delete_pending;
@@ -666,12 +676,18 @@ impl Shell {
                             .child(field_label(match copy.kind {
                                 CopyKind::BeforeUpgrade => strings::COPY_BEFORE_UPGRADE,
                                 CopyKind::FailedOpen => strings::COPY_FAILED_OPEN,
+                                CopyKind::Unfinished => strings::COPY_UNFINISHED,
                             }))
                             .child(muted(
-                                &strings::copy_details(
-                                    &format_da::date_time(copy.taken),
-                                    &format_da::file_size(copy.bytes),
-                                ),
+                                &match copy.bytes {
+                                    Some(bytes) => strings::copy_details(
+                                        &format_da::date_time(copy.taken),
+                                        &format_da::file_size(bytes),
+                                    ),
+                                    None => strings::copy_details_unreadable(
+                                        &format_da::date_time(copy.taken),
+                                    ),
+                                },
                                 cx,
                             )),
                     )
@@ -699,6 +715,13 @@ impl Shell {
                         .child(muted(strings::COPIES_HELP, cx)),
                 )
                 .children(rows)
+                .when(settings.copies_unreadable, |this| {
+                    this.child(alert(
+                        "database-copies-unreadable",
+                        strings::COPIES_UNREADABLE,
+                        cx,
+                    ))
+                })
                 .when(settings.copy_delete_failed, |this| {
                     this.child(alert(
                         "database-copy-error",
@@ -1468,7 +1491,7 @@ fn delete_copy(model: Entity<AppModel>, folder: PathBuf, window: &mut Window, cx
                     m.settings.copy_delete_pending = false;
                     let deleted = match result {
                         Ok((deleted, left)) => {
-                            m.settings.database_copies = left;
+                            m.settings.set_database_copies(left);
                             deleted
                         }
                         Err(_) => false,
@@ -1485,12 +1508,12 @@ fn delete_copy(model: Entity<AppModel>, folder: PathBuf, window: &mut Window, cx
         .detach();
 }
 
-/// The copies of the database for the settings page. Blocking.
-pub(crate) fn read_database_copies(app_data_dir: &std::path::Path) -> Vec<DatabaseCopy> {
-    copies::list(app_data_dir).unwrap_or_else(|error| {
-        log::warn!("Could not read the copies of the database: {error}");
-        Vec::new()
-    })
+/// The copies of the database for the settings page, or `None` when they
+/// cannot be read. Blocking.
+pub(crate) fn read_database_copies(app_data_dir: &std::path::Path) -> Option<Vec<DatabaseCopy>> {
+    copies::list(app_data_dir)
+        .inspect_err(|error| log::warn!("Could not read the copies of the database: {error}"))
+        .ok()
 }
 
 /// Two copies for the screenshots.
@@ -1500,7 +1523,7 @@ pub(crate) fn fixture_copies() -> Vec<DatabaseCopy> {
         folder: PathBuf::from("fixtures"),
         kind,
         taken: taken.parse().expect("fixture time"),
-        bytes,
+        bytes: Some(bytes),
     };
     vec![
         copy(CopyKind::BeforeUpgrade, "2026-10-28T08:15:00", 48_600_000),
