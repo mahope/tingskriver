@@ -10,7 +10,8 @@ database (its tables come from that version's dictation/store.rs), the global
 shortcuts and the AI providers. It remembers every row, file and setting, and
 `check` requires all of it to be there unchanged. New columns and settings are
 fine. The only changes allowed are the OpenAI models that the newer version
-replaces. With
+replaces and, with `--copy`, the API keys: they must be gone from the copy
+kept before the upgrade. With
 `--migrations` the database must have exactly those migrations applied.
 Standard library only, and only invented data.
 """
@@ -51,6 +52,9 @@ SETTINGS = {
         },
     },
 }
+# Invented. 0.5.2 leaves them in the database, since providers.json exists.
+KEY = "opdigtet-noegle"
+KEYS = {"settings": "openaiApiKey", "transcript_settings": "groqApiKey"}
 TIME = "2026-11-06T10:00:00+00:00"
 
 
@@ -72,32 +76,32 @@ def files(folder):
             for p in sorted(Path(folder).rglob("*")) if p.is_file()}
 
 
-def lost(before, after, where, replaced):
-    """What is in `before` and not in `after`. `after` may have more keys."""
+def lost(before, after, where, allowed):
+    """What is in `before` and not in `after`. `after` may have more keys, and
+    may have the value in `allowed` instead."""
     if isinstance(before, dict) and isinstance(after, dict):
         return [p for key, value in before.items()
-                for p in (lost(value, after[key], f"{where}.{key}", replaced) if key in after
+                for p in (lost(value, after[key], f"{where}.{key}", allowed[key]) if key in after
                           else [] if value is None else [f"{where}.{key} is gone"])]
     if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
-        return [p for n, pair in enumerate(zip(before, after)) for p in lost(*pair, f"{where}[{n}]", replaced)]
-    if before == after or (where in replaced and after == replaced[where]):
+        return [p for n, values in enumerate(zip(before, after, allowed))
+                for p in lost(values[0], values[1], f"{where}[{n}]", values[2])]
+    if after in (before, allowed):
         return []
     return [f"{where}: {before!r} became {after!r}"]
 
 
-def replaceable(data):
-    """The choices of a retired OpenAI model in providers.json. The same name
-    at another provider is the user's own."""
-    found = {}
-    for n, provider in enumerate(data["providers"]):
+def replaced(data):
+    """providers.json with every retired OpenAI model replaced."""
+    data = json.loads(json.dumps(data))
+    for provider in data["providers"]:
         if provider["id"] == "openai":
-            for key in ("transcriptionModel", "chatModel"):
-                found[f"providers.json.providers[{n}].{key}"] = REPLACED[provider[key]]
-    for function, chain in data["functions"].items():
-        for n, link in enumerate(chain):
+            provider.update({key: REPLACED[provider[key]] for key in ("transcriptionModel", "chatModel")})
+    for chain in data["functions"].values():
+        for link in chain:
             if link["provider"] == "openai" and "model" in link:
-                found[f"providers.json.functions.{function}[{n}].model"] = REPLACED[link["model"]]
-    return found
+                link["model"] = REPLACED[link["model"]]
+    return data
 
 
 def seed_dictation(path, store):
@@ -182,8 +186,10 @@ def seed(args):
                 (folder / name).write_bytes(hashlib.sha256(name.encode()).digest() * (size // 32))
             (folder / "metadata.json").write_text(json.dumps({"meeting_id": meeting, "status": "completed"}),
                                                   encoding="utf-8")
-    insert(db, "settings", id="1", provider="openai", model=OLD_MODEL, whisperModel="large-v3")
-    insert(db, "transcript_settings", id="1", provider="parakeet", model="parakeet-tdt-0.6b-v3-int8")
+    insert(db, "settings", id="1", provider="openai", model=OLD_MODEL, whisperModel="large-v3",
+           openaiApiKey=f"{KEY}-1")
+    insert(db, "transcript_settings", id="1", provider="parakeet", model="parakeet-tdt-0.6b-v3-int8",
+           groqApiKey=f"{KEY}-2")
     db.commit()
 
     tables = ["meetings", "transcripts", "summary_processes", "meeting_notes", "meeting_note_documents",
@@ -217,12 +223,18 @@ def check(args):
                     problems.append(f"{table}.{column} is gone")
                 elif new[column] != value:
                     allowed = (table, column, value, new[column]) == ("settings", "model", OLD_MODEL, NEW_MODEL)
+                    if args.copy and KEYS.get(table) == column and new[column] is None:
+                        allowed = True
                     if not allowed:
                         problems.append(f"{table}.{column}: {value!r} became {new[column]!r}")
-    problems += lost(snapshot["dictation"], read_dictation(Path(args.data)), "dictation", {})
+    dictation = snapshot["dictation"]
+    problems += lost(dictation, read_dictation(Path(args.data)), "dictation", dictation)
     for name, before in SETTINGS.items():
+        allowed = replaced(before) if name == "providers.json" else before
         after = json.loads((Path(args.data) / name).read_text(encoding="utf-8"))
-        problems += lost(before, after, name, replaceable(before) if name == "providers.json" else {})
+        problems += lost(before, after, name, allowed)
+    if args.copy and KEY.encode() in (Path(args.data) / DATABASE).read_bytes():
+        problems.append("There is an API key in the copy")
     if files(args.recordings) != snapshot["files"]:
         problems.append("The recordings are not the same files as before")
     if args.migrations and applied != versions(args.migrations):
@@ -245,6 +257,7 @@ def main():
     parser.add_argument("--migrations")
     parser.add_argument("--store")
     parser.add_argument("--model")
+    parser.add_argument("--copy", action="store_true")
     args = parser.parse_args()
     {"seed": seed, "check": check}[args.command](args)
 

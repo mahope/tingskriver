@@ -424,13 +424,18 @@ fn copy_database(database_path: &Path, backup_root: &Path) -> io::Result<Option<
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let folder = backup_root.join(format!("database-{}", uuid::Uuid::new_v4()));
+    let folder = backup_root.join(format!(
+        "{}{}",
+        super::copies::FAILED_PREFIX,
+        uuid::Uuid::new_v4()
+    ));
 
     // Copy into a temporary folder and rename it at the end, so a copy that
     // fails halfway (full disk) is never mistaken for a complete backup.
     let partial = backup_root.join(format!(
-        "{}.partial",
-        folder.file_name().unwrap_or_default().to_string_lossy()
+        "{}{}",
+        folder.file_name().unwrap_or_default().to_string_lossy(),
+        super::upgrade_copy::PARTIAL
     ));
     if partial.exists() {
         fs::remove_dir_all(&partial)?;

@@ -39,8 +39,8 @@ class UpgradeDataTests(unittest.TestCase):
         change(content)
         path.write_text(json.dumps(content), encoding="utf-8")
 
-    def assert_caught(self, text):
-        result = self.run_script("check")
+    def assert_caught(self, text, *extra):
+        result = self.run_script("check", *extra)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(text, result.stderr)
 
@@ -50,9 +50,18 @@ class UpgradeDataTests(unittest.TestCase):
 
     def test_the_replaced_model_is_the_only_change_allowed(self):
         self.sql("UPDATE settings SET model = 'gpt-6-luna'")
-        self.assertEqual(self.run_script("check", "--model", "gpt-6-luna").returncode, 0)
+        self.assertEqual(self.run_script("check").returncode, 0)
         self.sql("UPDATE settings SET model = 'something-else'")
         self.assert_caught("settings.model")
+
+    def test_only_the_copy_may_and_must_have_no_api_keys(self):
+        self.assert_caught("There is an API key in the copy", "--copy")
+        self.sql("UPDATE settings SET openaiApiKey = NULL")
+        self.assert_caught("settings.openaiApiKey")
+        self.sql("UPDATE transcript_settings SET groqApiKey = NULL")
+        self.sql("VACUUM")
+        result = self.run_script("check", "--copy")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_lost_meeting_is_caught(self):
         self.sql("DELETE FROM meetings WHERE id = 'meeting-upgrade-2'")

@@ -60,7 +60,8 @@ puts four synthetic meetings in the sidebar (UTC times, "today" fixed at
 2026-10-29, compare `docs/screenshots/moedeliste-*.png`) and
 `sidebar-collapsed` shows the 64 px sidebar. The `meeting-*` fixtures open a
 synthetic meeting document from that list: `meeting-summary`, `meeting-transcript`
-(scrolled to the open transcript), `meeting-no-summary`, `meeting-summary-error`
+(scrolled to the open transcript), `meeting-delete-copy` (the question before
+deleting a meeting when there is a copy of the database), `meeting-no-summary`, `meeting-summary-error`
 and `meeting-proposals` (compare `docs/screenshots/moedeside-*.png`). `dictation`
 shows four synthetic dictations (UTC times, compare
 `docs/screenshots/diktering-*.png`), `dictation-empty` the empty history
@@ -69,6 +70,7 @@ fields. `about` (`Page::About`) is the About dialog over the home screen,
 `about-build` and `about-legal` the same dialog with one section unfolded (fixed
 build values and document texts), and
 `update-available` the update dialog with a downloaded update (`0.0.1-test`).
+`settings-database-copies` is Generelt scrolled to the copies of the database.
 The settings page still contains the shell's current placeholders on
 the tabs that are not ported yet; new populated views need
 corresponding fixtures when they are implemented. This does not test interaction, keyboard input or UIA,

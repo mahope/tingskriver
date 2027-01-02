@@ -79,6 +79,7 @@ catalogue! {
     MEETING_REFRESH = "Opdater";
     MEETING_RECOVERY = "En optagelse blev afbrudt. Gendan den gemte lyd her.";
     MEETING_DELETE_CONFIRM = "Vil du slette mødet og dets tekst? Dette kan ikke fortrydes. Lydfilerne beholdes på disken.";
+    MEETING_DELETE_CONFIRM_COPY = "Vil du slette mødet og dets tekst? Dette kan ikke fortrydes. Er mødet fra den {value} eller før, kan det også ligge i en kopi af databasen. Kopien sletter du under Indstillinger. Lydfilerne beholdes på disken.";
     MEETING_SCAN_FAILED = "Efterladte optagelser kunne ikke undersøges. Prøv at opdatere listen. Dine lydfiler er ikke ændret.";
     MEETING_LOAD_FAILED = "Møder eller efterladte optagelser kunne ikke indlæses. Prøv at opdatere listen.";
     // The sidebar, copied from the Tauri app (frontend/src/components/Sidebar/index.tsx).
@@ -156,6 +157,21 @@ catalogue! {
     STORAGE_LOGS = "Logfiler";
     STORAGE_LOGS_HELP = "Appens log, fx skift af lydenhed under en optagelse. Send mappen, hvis noget fejler.";
     STORAGE_OPEN_LOGS = "Åbn logmappe";
+    COPIES_TITLE = "Kopier af databasen";
+    COPIES_HELP = "Tingskriver tager en kopi, før en opdatering ændrer databasen, så du kan gå tilbage til den forrige version. Kopierne har også de møder, du siden har slettet.";
+    COPY_BEFORE_UPGRADE = "Fra før en opdatering";
+    COPY_FAILED_OPEN = "Taget, da databasen ikke kunne åbnes";
+    COPY_UNFINISHED = "Ufærdig kopi, som ikke kan bruges";
+    COPY_DETAILS = "{date}. Fylder {size}.";
+    COPY_DETAILS_UNREADABLE = "{value}. Kan ikke læses.";
+    COPIES_UNREADABLE = "Mappen med kopier af databasen kunne ikke læses. Der kan ligge kopier med dine møder i datamappen.";
+    COPY_DELETE = "Slet kopien";
+    COPY_DELETE_LABEL = "Slet kopien fra {value}";
+    COPY_DELETE_CONFIRM = "Vil du slette kopien fra {value}? Dine møder i Tingskriver bliver ikke slettet, men du kan ikke længere bruge kopien til at gå tilbage til en tidligere version.";
+    COPY_DELETE_CONFIRM_FAILED = "Vil du slette kopien fra {value}? Den blev taget, da databasen ikke kunne åbnes. Dine møder i Tingskriver bliver ikke slettet. Mangler du møder fra dengang, så behold kopien, for de kan ligge i den.";
+    COPY_DELETE_CONFIRM_UNFINISHED = "Vil du slette den ufærdige kopi fra {value}? Den kan ikke bruges, og dine møder i Tingskriver bliver ikke slettet.";
+    COPY_DELETED = "Kopien er slettet.";
+    COPY_DELETE_FAILED = "Kopien kunne ikke slettes. Prøv igen.";
     STORAGE_FOOTER = "Databasen og modellerne ligger sammen i programmets datamappe, så alt er samlet ét sted.";
     CRASH_DUMPS = "Gem nedbrudsfiler";
     CRASH_DUMPS_HINT = "Går Tingskriver ned, gemmer Windows en lille fil i mappen dumps ved siden af loggen. Den bliver på din computer, indtil du selv sender den.";
@@ -614,6 +630,12 @@ parameterized! {
     mcp_codex_config => MCP_CODEX_CONFIG;
     meeting_rename_label => MEETING_RENAME_LABEL;
     meeting_delete_label => MEETING_DELETE_LABEL;
+    meeting_delete_confirm_copy => MEETING_DELETE_CONFIRM_COPY;
+    copy_details_unreadable => COPY_DETAILS_UNREADABLE;
+    copy_delete_label => COPY_DELETE_LABEL;
+    copy_delete_confirm => COPY_DELETE_CONFIRM;
+    copy_delete_confirm_failed => COPY_DELETE_CONFIRM_FAILED;
+    copy_delete_confirm_unfinished => COPY_DELETE_CONFIRM_UNFINISHED;
     search_no_match => SEARCH_NO_MATCH;
     measure_errors => MEASURE_ERRORS;
     measure_wer => MEASURE_WER;
@@ -653,6 +675,10 @@ parameterized! {
     recording_device_switched => RECORDING_DEVICE_SWITCHED;
     recording_device_switch_failed => RECORDING_DEVICE_SWITCH_FAILED;
     recording_device_lost => RECORDING_DEVICE_LOST;
+}
+
+pub fn copy_details(date: &str, size: &str) -> String {
+    COPY_DETAILS.replace("{date}", date).replace("{size}", size)
 }
 
 pub fn about_models(whisper: &str, parakeet: &str) -> String {

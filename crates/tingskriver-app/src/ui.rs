@@ -313,6 +313,13 @@ pub fn load_database(cx: &mut App) {
             })
             .await
             .unwrap_or(0);
+        let database_copies = match model.update(cx, |m, _| m.app_data_dir.clone()) {
+            Some(dir) => runtime
+                .spawn_blocking(move || crate::pages::settings::read_database_copies(&dir))
+                .await
+                .unwrap_or_default(),
+            None => Some(Vec::new()),
+        };
         let sharing_meetings = if let DbState::Ready(db) = &state {
             let pool = db.pool().clone();
             Some(
@@ -338,6 +345,7 @@ pub fn load_database(cx: &mut App) {
             m.mcp_controls = mcp_controls;
             m.mcp_log = mcp_log;
             m.mcp_running = mcp_running;
+            m.settings.set_database_copies(database_copies);
             m.sharing_meetings = sharing_meetings;
             cx.notify();
         });
@@ -659,6 +667,10 @@ pub enum FixtureVariant {
     AboutLegal,
     /// "Gendan afbrudte møder" with two synthetic interrupted recordings.
     RecoveryDialog,
+    /// Generelt scrolled to the copies of the database.
+    DatabaseCopies,
+    /// The question before a meeting is deleted, when there is a copy.
+    DeleteWithCopy,
     /// The import dialog with a checked file and "Flere valg" open.
     ImportFile,
     /// The import dialog while importing (42 %).
@@ -750,6 +762,12 @@ impl Shell {
             settings: crate::pages::settings::SettingsModel {
                 // Nothing set up yet: Kun lokal on, no targets, no jobs.
                 delivery: crate::pages::settings_delivery::DeliveryModel::fixture(),
+                database_copies: match variant {
+                    FixtureVariant::DatabaseCopies | FixtureVariant::DeleteWithCopy => {
+                        crate::pages::settings::fixture_copies()
+                    }
+                    _ => Vec::new(),
+                },
                 ..Default::default()
             },
             recorder: None,
@@ -780,6 +798,7 @@ impl Shell {
             let with_meetings = matches!(
                 variant,
                 FixtureVariant::Meetings
+                    | FixtureVariant::DeleteWithCopy
                     | FixtureVariant::Recording
                     | FixtureVariant::RecordingPaused
                     | FixtureVariant::RecordingDeviceSwitched
@@ -802,6 +821,18 @@ impl Shell {
             shell.dictation = crate::pages::dictation::DictationPage::fixture(variant);
             crate::pages::settings_tabs::dictation::DictationTab::freeze_fixture(shell, window, cx);
             crate::pages::settings_tabs::recording::RecordingTab::freeze_fixture(shell, window, cx);
+            if variant == FixtureVariant::DatabaseCopies {
+                shell
+                    .settings
+                    .scroll
+                    .set_offset(gpui::point(gpui::px(0.), gpui::px(-760.)));
+            }
+            if variant == FixtureVariant::DeleteWithCopy {
+                let meetings = shell.meetings.clone();
+                window.defer(cx, move |window, cx| {
+                    meetings.update(cx, |view, cx| view.open_delete_fixture(window, cx))
+                });
+            }
             if variant == FixtureVariant::RecoveryDialog {
                 let model = shell.model.clone();
                 window.defer(cx, move |window, cx| {

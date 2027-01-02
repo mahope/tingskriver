@@ -30,6 +30,7 @@ use std::{
 };
 use tingskriver_core::{
     database::repositories::search,
+    format_da,
     meeting_list::{self, List, Row},
     recover, strings,
 };
@@ -507,6 +508,13 @@ impl MeetingsView {
         let view = cx.entity().downgrade();
         let palette = ui::palette(cx);
         let muted = palette.muted_foreground;
+        // A copy of the database still has the meeting.
+        let question = match self.model.read(cx).settings.database_copies.first() {
+            Some(newest) => {
+                strings::meeting_delete_confirm_copy(&format_da::date(newest.taken.date()))
+            }
+            None => strings::MEETING_DELETE_CONFIRM.to_string(),
+        };
         window.open_dialog(cx, move |dialog, _, _| {
             let view = view.clone();
             let id = id.clone();
@@ -523,7 +531,7 @@ impl MeetingsView {
                     div()
                         .pb(space::XL)
                         .text_color(muted)
-                        .child(strings::MEETING_DELETE_CONFIRM),
+                        .child(question.clone()),
                 )
                 .footer(
                     DialogFooter::new()
@@ -546,6 +554,12 @@ impl MeetingsView {
                         ),
                 )
         });
+    }
+
+    /// The delete question for a fixture's first meeting.
+    #[cfg(feature = "screenshot-tests")]
+    pub(crate) fn open_delete_fixture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_delete("fixture".into(), window, cx);
     }
 
     /// Whether a meeting is being recorded right now, for the record button.
