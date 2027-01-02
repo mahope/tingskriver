@@ -12,7 +12,7 @@ All of these must hold, otherwise the run ends without a release and the reason 
    - the tag exists but the build failed (`last-attempt-failed`): look at the failed `app-release.yml` run for the tag, fix the cause, and run that workflow on the tag again (Actions, GPUI app release, Run workflow, pick the tag), or merge a change to get a new version;
    - the `Release` commit is on `main` but its tag was never pushed (`bump-without-tag`): tag that commit by hand (`git tag -a app-v<version> <commit>`, push the tag) and run `app-release.yml` on it.
    Nothing is moved or deleted. A release that is still being built, or was pulled back to a draft, ends the run quietly (`release-building`, `release-is-draft`).
-4. **No stable release in the making:** if `Cargo.toml` holds a stable version whose `app-v<version>` tag does not exist yet (a manual release waiting for its sign-off), the run skips (`stable-pending`).
+4. **No stable release in the making:** if `Cargo.toml` holds a stable version that has neither an `app-v<version>` nor a `v<version>` tag yet (a manual release waiting for its sign-off), the run skips (`stable-pending`).
 
 ## Version
 

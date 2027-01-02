@@ -128,6 +128,11 @@ class DecideTests(unittest.TestCase):
         action, reason, *_ = ar.decide(self.TAGS, "0.5.1", ["app-v0.5.0-dev.3"], 3)
         self.assertEqual((action, reason), ("skip", "stable-pending"))
 
+    def test_a_stable_tauri_release_does_not_stop_the_gpui_releases(self):
+        # The last Tauri release (installer/README.md) puts its version in Cargo.toml and is tagged v0.5.1.
+        action, _, version, *_ = ar.decide(self.TAGS + ["v0.5.1"], "0.5.1", ["app-v0.5.0-dev.3"], 3)
+        self.assertEqual((action, version), ("release", "0.5.2-dev.1"))
+
     def test_a_pulled_release_is_not_reported_as_a_failed_build(self):
         action, reason, *_ = ar.decide(self.TAGS, "0.5.0-dev.3", [], 0, drafts=["app-v0.5.0-dev.3"])
         self.assertEqual((action, reason), ("skip", "release-is-draft"))
