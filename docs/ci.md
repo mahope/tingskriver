@@ -138,10 +138,10 @@ GitHub-hosted concurrency for this repository can run out (dozens of queued `Rus
 Those jobs use
 
 ```yaml
-runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-latest' }}
+runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
 ```
 
-(`ubuntu-24.04` where the job was already pinned to it). The repository variable `LINUX_RUNNER` holds the runner label, `boat-linux`:
+The image is pinned: `whisper-rs 0.13.2` (through `bindgen 0.69.5`) does not compile on Ubuntu 26.04, which `ubuntu-latest` has pointed to since 13 November 2026. `recording-soak.yml` is pinned for the same reason. Raise the version together with `whisper-rs`, not before. The repository variable `LINUX_RUNNER` holds the runner label, `boat-linux`:
 
 - **Variable set**: jobs of `push` runs wait for a runner with that label.
 - **Variable unset or empty**: every job runs on the GitHub-hosted image, exactly as before.

@@ -34,7 +34,7 @@ env:
 jobs:
   scope:
     name: Change scope
-    runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
@@ -59,7 +59,7 @@ jobs:
   # every push, also when only .github/ changed.
   workflows:
     name: Workflow permissions and schedules
-    runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: Checkout repository
@@ -80,7 +80,7 @@ jobs:
     name: Format (changed files) and clippy (listed crates)
     needs: scope
     if: ${{ needs.scope.outputs.rust == 'true' }}
-    runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -220,7 +220,7 @@ jobs:
     name: Core tests and crate boundaries (Linux)
     needs: scope
     if: ${{ needs.scope.outputs.rust == 'true' }}
-    runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - name: Checkout repository
@@ -376,7 +376,7 @@ jobs:
     name: Dependency licences (cargo deny)
     needs: scope
     if: ${{ needs.scope.outputs.rust == 'true' }}
-    runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'push' && vars.LINUX_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - name: Checkout repository

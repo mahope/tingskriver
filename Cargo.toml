@@ -25,6 +25,17 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.32.0", features = ["full"] }
 
+# The screenshot tests read and write well over a hundred full-size PNG files.
+# Unoptimized, that took more than half of their time (docs/gpui-screenshots.md).
+[profile.dev.package]
+image = { opt-level = 3 }
+png = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+simd-adler32 = { opt-level = 3 }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
