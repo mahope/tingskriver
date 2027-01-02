@@ -98,7 +98,8 @@ fn filetime_delta(created: u64, now: u64) -> Option<Duration> {
 }
 
 /// `TINGSKRIVER_DATA_DIR` points the app at another data folder (manual
-/// tests on a copy, never on the real meetings).
+/// tests on a copy, never on the real meetings). The recordings folder stays
+/// the same, so unfinished recordings in it are then left alone.
 pub const DATA_DIR_ENV: &str = "TINGSKRIVER_DATA_DIR";
 
 /// The data folder: `override_dir` when set and not empty, otherwise the

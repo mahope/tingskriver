@@ -73,8 +73,8 @@ hvor `<fra>` og `<til>` er den nyeste migration før og efter.
   Placering af data viser kopierne med dato og størrelse og en knap til at
   slette dem (`database/copies.rs`), også dem, der er taget, fordi databasen
   ikke kunne åbnes. Kun mapper med præcis appens egne navne vises og kan
-  slettes. Findes der en kopi, siger spørgsmålet før sletning af et
-  møde det.
+  slettes. Findes der en kopi, eller kan mappen ikke læses, siger
+  spørgsmålet før sletning af et møde det.
 - API-nøgler, som ældre versioner gemte i databasen, bliver tømt i kopien, også
   i selve filen. Databasen beholder dem, til appen har flyttet dem til Windows
   Credential Manager. Går man tilbage til en version, der læste nøglerne i

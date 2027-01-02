@@ -107,7 +107,10 @@ which logs a warning and keeps the defaults.
 
 `TINGSKRIVER_APPEARANCE=dark` (or `light`) pins the appearance instead of
 following Windows, and `TINGSKRIVER_DATA_DIR=<folder>` points the app at
-another data folder; both are for tests and screenshots.
+another data folder; both are for tests and screenshots. The recordings
+folder is not moved with it, so the app then leaves unfinished recordings
+alone and does not offer to restore them. New recordings still go there.
+Older versions finish the unfinished ones at every start.
 
 ### Measured on Linux
 

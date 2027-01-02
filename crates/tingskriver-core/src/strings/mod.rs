@@ -170,7 +170,7 @@ catalogue! {
     COPY_DELETE_LABEL = "Slet kopien fra {value}";
     COPY_DELETE_CONFIRM = "Vil du slette kopien fra {value}? Dine møder i Tingskriver bliver ikke slettet, men du kan ikke længere bruge kopien til at gå tilbage til en tidligere version. Mangler du møder, så behold kopien, for de kan ligge i den.";
     COPY_DELETE_CONFIRM_FAILED = "Vil du slette kopien fra {value}? Den blev taget, da databasen ikke kunne åbnes. Dine møder i Tingskriver bliver ikke slettet. Mangler du møder fra dengang, så behold kopien, for de kan ligge i den.";
-    COPY_DELETE_CONFIRM_UNFINISHED = "Vil du slette den ufærdige kopi fra {value}? Den er måske ikke hel. Dine møder i Tingskriver bliver ikke slettet. Mangler du møder, så behold kopien, for de kan ligge i den.";
+    COPY_DELETE_CONFIRM_UNFINISHED = "Vil du slette den ufærdige kopi fra {value}? Den er måske ikke hel, og Tingskriver kan selv slette den ved en senere opdatering. Dine møder i Tingskriver bliver ikke slettet. Mangler du møder, så kopiér først mappen backups i datamappen til et andet sted, for de kan ligge i kopien.";
     COPY_DELETED = "Kopien er slettet.";
     COPY_DELETE_FAILED = "Kopien kunne ikke slettes. Prøv igen.";
     STORAGE_FOOTER = "Databasen og modellerne ligger sammen i programmets datamappe, så alt er samlet ét sted.";

@@ -180,14 +180,16 @@ impl MeetingsView {
             _ => return,
         };
         let jobs = model.meeting_jobs.clone();
+        let data_dir = model.app_data_dir.clone();
         let epoch = self.recovery_epoch;
         let task = model.runtime.spawn(async move {
             let list = match db {
                 Some(db) => meeting_list::load_with_jobs(db.pool(), &jobs).await,
                 None => Ok(List::default()),
             };
-            let recordings = tokio::task::spawn_blocking(|| {
-                recover::scan(
+            let recordings = tokio::task::spawn_blocking(move || {
+                recover::scan_for(
+                    data_dir.as_deref(),
                     &tingskriver_core::audio::recording_preferences::get_default_recordings_folder(
                     ),
                 )
@@ -510,15 +512,11 @@ impl MeetingsView {
         let muted = palette.muted_foreground;
         // A copy of the database still has the meeting.
         let settings = &self.model.read(cx).settings;
-        let question = match settings.database_copies.first() {
-            Some(newest) => {
-                strings::meeting_delete_confirm_copy(&format_da::date(newest.taken.date()))
-            }
-            None if settings.copies_unreadable => {
-                strings::MEETING_DELETE_CONFIRM_COPIES_UNREADABLE.to_string()
-            }
-            None => strings::MEETING_DELETE_CONFIRM.to_string(),
-        };
+        let newest = settings.database_copies.first();
+        let question = delete_question(
+            newest.map(|copy| copy.taken.date()),
+            settings.copies_unreadable,
+        );
         window.open_dialog(cx, move |dialog, _, _| {
             let view = view.clone();
             let id = id.clone();
@@ -941,4 +939,33 @@ pub(crate) fn fixture_list() -> (List, NaiveDate) {
         list,
         NaiveDate::from_ymd_opt(2026, 10, 29).expect("fixture date"),
     )
+}
+
+/// The question before a meeting is deleted. It says where else the meeting
+/// can be: in a copy of the database, or in copies that cannot be read.
+fn delete_question(newest_copy: Option<NaiveDate>, copies_unreadable: bool) -> String {
+    match newest_copy {
+        Some(taken) => strings::meeting_delete_confirm_copy(&format_da::date(taken)),
+        None if copies_unreadable => strings::MEETING_DELETE_CONFIRM_COPIES_UNREADABLE.to_string(),
+        None => strings::MEETING_DELETE_CONFIRM.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_delete_question_says_where_the_meeting_can_still_be() {
+        let taken = NaiveDate::from_ymd_opt(2027, 1, 2);
+        assert!(delete_question(taken, false).contains("2. januar 2027"));
+        assert_eq!(
+            delete_question(None, true),
+            strings::MEETING_DELETE_CONFIRM_COPIES_UNREADABLE
+        );
+        assert_eq!(
+            delete_question(None, false),
+            strings::MEETING_DELETE_CONFIRM
+        );
+    }
 }
