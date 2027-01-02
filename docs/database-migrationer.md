@@ -55,6 +55,11 @@ ikke kender). Skriv ikke en additiv migration uden mærke, hvis du er i tvivl.
 
 ## Tests
 
+`.github/workflows/upgrade-test.yml` prøver hele vejen på Windows med opdigtede
+data: 0.5.2 opdaterer sig selv, rulles tilbage og opdateres igen. 0.5.2 er fra
+før forhåndskontrollen, men afviser også den nyere database uden at ændre
+rækkerne.
+
 `crates/tingskriver-core/tests/database_upgrade.rs`:
 
 - `database_with_a_newer_migration_is_refused_and_left_byte_identical` og
