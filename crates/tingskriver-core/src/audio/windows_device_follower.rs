@@ -30,8 +30,8 @@ use tokio::sync::mpsc;
 
 use super::device_follow::{
     describe_switch, failure_notice, silence_samples_due, DeviceFollower, DeviceSnapshot,
-    DeviceSource, FailureNotice, MicCheck, MicWatchdog, StreamFailure, StreamKind, SwitchAction,
-    SwitchReason, FAILED_RETRY_AFTER,
+    DeviceSource, FailureNotice, MicChange, MicCheck, MicOutage, MicWatchdog, StreamFailure,
+    StreamKind, SwitchAction, SwitchReason, FAILED_RETRY_AFTER,
 };
 use super::device_monitor::DeviceEvent;
 use super::recording_commands::{session_live, RECORDING_MANAGER};
@@ -313,6 +313,8 @@ struct Follower {
     failed_since: HashMap<StreamKind, Instant>,
     /// Fails the microphone over when it delivers no frames; ignores mute.
     mic_watchdog: MicWatchdog,
+    /// Tells when the recording goes on without a microphone.
+    mic_outage: MicOutage,
     /// Confirms which output device another process plays to.
     render: RenderSelector,
     /// The user picked the system-audio device: playback is not followed.
@@ -564,12 +566,6 @@ impl Follower {
                                 }),
                             );
                         }
-                        FailureNotice::RecoveryExhausted => {
-                            let _ = self.app.emit(
-                                "mic-recovery-exhausted",
-                                serde_json::json!({ "device_name": device_name }),
-                            );
-                        }
                         FailureNotice::None => {}
                     }
                 }
@@ -660,6 +656,27 @@ impl Follower {
             MicCheck::Quiet => {}
         }
         evaluate
+    }
+
+    /// Tell the user when the recording goes on without the microphone, and
+    /// note for the meeting when that began and ended.
+    fn check_microphone_outage(&mut self) {
+        let at = self.session.get_active_recording_duration().unwrap_or(0.0);
+        let active = self.follower.active(StreamKind::Microphone);
+        match self.mic_outage.check(active, Instant::now(), at) {
+            Some(MicChange::Lost { device, start }) => {
+                warn!("[DEVICE_FOLLOW] No microphone records any more; going on without it");
+                super::recording_commands::microphone_lost(
+                    &self.app,
+                    &self.session,
+                    &device,
+                    start,
+                );
+            }
+            // `mic-device-switched` has already told the user.
+            Some(MicChange::Back) => self.session.note_microphone_back(at),
+            None => {}
+        }
     }
 
     fn clear_failed(&mut self, kind: StreamKind) {
@@ -780,6 +797,7 @@ pub fn spawn(
             keepers: HashMap::new(),
             failed_since: HashMap::new(),
             mic_watchdog: MicWatchdog::new(Instant::now()),
+            mic_outage: MicOutage::default(),
             render: RenderSelector::new(),
             system_pinned: system_preferred_pinned,
             playback_move_pending: false,
@@ -850,6 +868,7 @@ pub fn spawn(
                     }
                 }
                 _ = health_tick.tick() => {
+                    state.check_microphone_outage();
                     if state.check_streams() {
                         check_at = Some(tokio::time::Instant::now());
                     }

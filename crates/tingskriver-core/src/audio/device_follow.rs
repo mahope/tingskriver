@@ -452,9 +452,50 @@ impl DeviceFollower {
     }
 }
 
-/// Failed attempts in a row after which the user is told the stream could
-/// not be recovered (retries continue in the background).
-pub const FAILURES_BEFORE_EXHAUSTED: u32 = 3;
+/// How long the microphone may be gone before the user is told (looking for
+/// one continues in the background). A headset that changes profile is back
+/// well before this.
+pub const MIC_LOST_AFTER: Duration = Duration::from_secs(5);
+
+/// A change of the microphone worth telling and keeping with the meeting.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MicChange {
+    /// The recording has had no microphone since `start` (seconds into it).
+    Lost { device: String, start: f64 },
+    /// A microphone records again after a [`MicChange::Lost`].
+    Back,
+}
+
+/// Notices that a recording goes on without its microphone, whatever the
+/// cause: a replacement that cannot be opened, or no other microphone at
+/// all. A recording that started without one never had it to lose.
+#[derive(Debug, Default)]
+pub struct MicOutage {
+    device: Option<String>,
+    since: Option<(Instant, f64)>,
+    told: bool,
+}
+
+impl MicOutage {
+    /// `active`: the microphone that records now. `at`: seconds into the
+    /// recording. Call often; each change is returned once.
+    pub fn check(&mut self, active: Option<&str>, now: Instant, at: f64) -> Option<MicChange> {
+        if let Some(active) = active {
+            if self.device.as_deref() != Some(active) {
+                self.device = Some(active.to_string());
+            }
+            self.since = None;
+            return std::mem::take(&mut self.told).then_some(MicChange::Back);
+        }
+        let device = self.device.clone()?;
+        let (since, start) = *self.since.get_or_insert((now, at));
+        if self.told || now.saturating_duration_since(since) < MIC_LOST_AFTER {
+            return None;
+        }
+        self.told = true;
+        Some(MicChange::Lost { device, start })
+    }
+}
 
 /// What to tell the user after a failed swap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -463,16 +504,13 @@ pub enum FailureNotice {
     None,
     /// First failure in a row: the switch did not work.
     SwapFailed,
-    /// Still failing after `FAILURES_BEFORE_EXHAUSTED` attempts.
-    RecoveryExhausted,
 }
 
-/// Notify once when switching starts failing and once when it keeps failing,
-/// not on every retry.
+/// Notify once when switching starts failing, not on every retry. That it
+/// keeps failing is told by [`MicOutage`].
 pub fn failure_notice(failures: u32) -> FailureNotice {
     match failures {
         1 => FailureNotice::SwapFailed,
-        n if n == FAILURES_BEFORE_EXHAUSTED => FailureNotice::RecoveryExhausted,
         _ => FailureNotice::None,
     }
 }
@@ -1084,7 +1122,72 @@ mod tests {
     }
 
     #[test]
-    fn failed_swaps_notify_once_then_once_more_when_exhausted() {
+    fn a_microphone_that_stays_away_is_told_once() {
+        let start = Instant::now();
+        let after = |seconds: f64| start + Duration::from_secs_f64(seconds);
+        let mut outage = MicOutage::default();
+        // Started without a microphone: told at the start, not here.
+        assert_eq!(outage.check(None, after(0.0), 0.0), None);
+        assert_eq!(outage.check(None, after(60.0), 60.0), None);
+        assert_eq!(outage.check(Some(HEADSET_MIC), after(61.0), 61.0), None);
+
+        // A short gap is a switch of device.
+        assert_eq!(outage.check(None, after(70.0), 70.0), None);
+        assert_eq!(outage.check(None, after(74.0), 74.0), None);
+        assert_eq!(outage.check(Some(LAPTOP_MIC), after(74.5), 74.5), None);
+
+        // Gone, and nothing takes its place. The recording was paused
+        // before: its own time is what counts for the meeting.
+        assert_eq!(outage.check(None, after(100.0), 80.0), None);
+        assert_eq!(
+            outage.check(None, after(105.0), 85.0),
+            Some(MicChange::Lost {
+                device: LAPTOP_MIC.into(),
+                start: 80.0
+            })
+        );
+        assert_eq!(outage.check(None, after(200.0), 180.0), None);
+        assert_eq!(
+            outage.check(Some(HEADSET_MIC), after(201.0), 181.0),
+            Some(MicChange::Back)
+        );
+        assert_eq!(outage.check(Some(HEADSET_MIC), after(202.0), 182.0), None);
+    }
+
+    /// The only microphone is unplugged: no switch is tried, so no failed
+    /// switch tells the user.
+    #[test]
+    fn losing_the_only_microphone_is_an_outage() {
+        let mut follower =
+            DeviceFollower::new(true, None, Some(HEADSET_MIC.into()), false, None, None);
+        struct NoDevices;
+        impl DeviceSource for NoDevices {
+            fn snapshot(&self, _: StreamKind) -> Result<DeviceSnapshot, String> {
+                Ok(DeviceSnapshot::default())
+            }
+        }
+        let mut outage = MicOutage::default();
+        let start = Instant::now();
+        let active = |f: &DeviceFollower| f.active(StreamKind::Microphone).map(str::to_string);
+        assert_eq!(outage.check(active(&follower).as_deref(), start, 9.0), None);
+        let eval = follower.evaluate(&NoDevices);
+        assert!(eval.switches.is_empty());
+        assert_eq!(eval.lost.len(), 1);
+        follower.stream_lost(StreamKind::Microphone);
+        assert_eq!(
+            outage.check(active(&follower).as_deref(), start, 10.0),
+            None
+        );
+        assert!(follower.evaluate(&NoDevices).switches.is_empty());
+        assert_eq!(follower.failures(StreamKind::Microphone), 0);
+        assert!(matches!(
+            outage.check(active(&follower).as_deref(), start + MIC_LOST_AFTER, 15.0),
+            Some(MicChange::Lost { start, .. }) if start == 10.0
+        ));
+    }
+
+    #[test]
+    fn failed_swaps_notify_once() {
         let mut follower = DeviceFollower::new(
             true,
             None,
@@ -1104,7 +1207,7 @@ mod tests {
             vec![
                 FailureNotice::SwapFailed,
                 FailureNotice::None,
-                FailureNotice::RecoveryExhausted,
+                FailureNotice::None,
                 FailureNotice::None,
                 FailureNotice::None,
                 FailureNotice::None,

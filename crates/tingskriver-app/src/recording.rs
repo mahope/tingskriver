@@ -954,14 +954,19 @@ fn level_bars(recording: &Recording, cx: &App) -> AnyElement {
 /// Show a message from the recorder: a notification in the main window, a
 /// fresh meeting list, or the finished meeting.
 pub(crate) fn show_notice(notice: Notice, cx: &mut App) {
-    let problem = matches!(notice, Notice::Error { .. });
+    // A disk that runs full is told outside the window too.
+    let problem = matches!(
+        notice,
+        Notice::Error { .. } | Notice::Warning { sticky: true, .. }
+    );
     let notification = match notice {
         Notice::Error {
             title,
             text,
             sticky,
         } => {
-            log::info!("Recording notice: {title}");
+            // Not the title: it can hold an error that names a folder.
+            log::info!("The recorder reported a problem to the user");
             Some(
                 match text {
                     Some(text) => Notification::error(text).title(title),

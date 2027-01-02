@@ -959,6 +959,25 @@ impl Render for MeetingView {
             }
             Some(loaded) => {
                 let summary = &loaded.document.summary;
+                if let Some(note) =
+                    meeting_document::microphone_note(&loaded.document.microphone_gaps)
+                {
+                    article = article.child(
+                        div()
+                            .mt(space::XL)
+                            .child(crate::pages::settings_tabs::tinted_box(
+                                "meeting-microphone-gaps",
+                                palette.warning,
+                                Some(IconName::TriangleAlert),
+                                div()
+                                    .id("meeting-microphone-gaps-text")
+                                    .aria_label(SharedString::from(note.clone()))
+                                    .child(note)
+                                    .into_any_element(),
+                                cx,
+                            )),
+                    );
+                }
                 if let Some(band) = self.proposals_band(cx) {
                     article = article.child(band);
                 }
@@ -1330,6 +1349,7 @@ fn fixture_document(kind: FixtureMeeting) -> Document {
         title: title.into(),
         created_at: at(created),
         folder_path: Some("fixtures/meetings/statusmoede".into()),
+        microphone_gaps: Vec::new(),
         summary,
         transcript,
     }

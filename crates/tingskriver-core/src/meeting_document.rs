@@ -9,6 +9,7 @@
 use chrono::{DateTime, TimeZone, Utc};
 use sqlx::SqlitePool;
 
+use crate::audio::recording_state::MicrophoneGap;
 use crate::database::repositories::{
     meeting::MeetingsRepository, summary::SummaryProcessesRepository,
 };
@@ -24,6 +25,8 @@ pub struct Document {
     pub folder_path: Option<String>,
     pub summary: Summary,
     pub transcript: Vec<Line>,
+    /// The parts recorded without the microphone.
+    pub microphone_gaps: Vec<MicrophoneGap>,
 }
 
 /// Where the summary stands.
@@ -319,11 +322,17 @@ pub async fn load(pool: &SqlitePool, id: &str) -> anyhow::Result<Option<Document
         }
         None => Summary::none(),
     };
+    let folder_path = meeting.folder_path.filter(|p| !p.trim().is_empty());
+    let microphone_gaps = match &folder_path {
+        Some(folder) => microphone_gaps(std::path::Path::new(folder)).await,
+        None => Vec::new(),
+    };
     Ok(Some(Document {
         id: meeting.id,
         title: meeting.title,
         created_at: meeting.created_at.0,
-        folder_path: meeting.folder_path.filter(|p| !p.trim().is_empty()),
+        folder_path,
+        microphone_gaps,
         summary,
         transcript: rows
             .into_iter()
@@ -334,6 +343,45 @@ pub async fn load(pool: &SqlitePool, id: &str) -> anyhow::Result<Option<Document
             })
             .collect(),
     }))
+}
+
+/// What `metadata.json` in the recording folder says about the microphone.
+/// Nothing for older recordings, imports and a folder that is gone.
+async fn microphone_gaps(folder: &std::path::Path) -> Vec<MicrophoneGap> {
+    #[derive(serde::Deserialize)]
+    struct Metadata {
+        #[serde(default)]
+        microphone_gaps: Vec<MicrophoneGap>,
+    }
+    match tokio::fs::read(folder.join("metadata.json")).await {
+        Ok(bytes) => serde_json::from_slice::<Metadata>(&bytes)
+            .map(|metadata| metadata.microphone_gaps)
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// "Mikrofonen var væk fra 12:03 til 15:10 …" for the meeting page; `None`
+/// when the microphone was there all the time.
+pub fn microphone_note(gaps: &[MicrophoneGap]) -> Option<String> {
+    let parts: Vec<String> = gaps
+        .iter()
+        .map(|gap| {
+            let end = match gap.end {
+                Some(end) => recording_time(end),
+                None => crate::strings::DOC_MICROPHONE_GAP_END.to_string(),
+            };
+            crate::strings::DOC_MICROPHONE_GAP
+                .replace("{start}", &recording_time(gap.start))
+                .replace("{end}", &end)
+        })
+        .collect();
+    (!parts.is_empty()).then(|| {
+        crate::strings::DOC_MICROPHONE_GAPS.replace(
+            "{gaps}",
+            &parts.join(crate::strings::DOC_MICROPHONE_GAP_AND),
+        )
+    })
 }
 
 /// The transcript as the Tauri "Kopiér" button copies it
@@ -865,10 +913,51 @@ mod tests {
         assert_eq!(load(pool, "missing").await.unwrap(), None);
     }
 
+    #[tokio::test]
+    async fn a_meeting_says_when_it_had_no_microphone() {
+        let dir = tempfile::tempdir().unwrap();
+        // Recordings from before, and a folder that is gone.
+        assert!(microphone_gaps(dir.path()).await.is_empty());
+        let metadata = dir.path().join("metadata.json");
+        tokio::fs::write(&metadata, r#"{"version":"1.0","status":"completed"}"#)
+            .await
+            .unwrap();
+        assert!(microphone_gaps(dir.path()).await.is_empty());
+        assert_eq!(microphone_note(&[]), None);
+
+        // The state the recording keeps is what the meeting shows.
+        let state = crate::audio::recording_state::RecordingState::new();
+        state.note_microphone_back(1.0);
+        state.note_microphone_lost(63.0);
+        state.note_microphone_lost(70.0);
+        let text =
+            |json: Vec<MicrophoneGap>| serde_json::json!({ "microphone_gaps": json }).to_string();
+        tokio::fs::write(&metadata, text(state.microphone_gaps()))
+            .await
+            .unwrap();
+        let gaps = microphone_gaps(dir.path()).await;
+        assert_eq!(
+            microphone_note(&gaps).as_deref(),
+            Some("Mikrofonen var væk fra 01:03 til slutningen. Imens blev mødet optaget uden den.")
+        );
+        state.note_microphone_back(90.0);
+        state.note_microphone_back(95.0);
+        state.note_microphone_lost(120.0);
+        tokio::fs::write(&metadata, text(state.microphone_gaps()))
+            .await
+            .unwrap();
+        let gaps = microphone_gaps(dir.path()).await;
+        assert_eq!(
+            microphone_note(&gaps).as_deref(),
+            Some("Mikrofonen var væk fra 01:03 til 01:30 og fra 02:00 til slutningen. Imens blev mødet optaget uden den.")
+        );
+    }
+
     fn document() -> Document {
         Document {
             id: "m1".into(),
             title: "Ugentligt statusmøde".into(),
+            microphone_gaps: Vec::new(),
             created_at: DateTime::parse_from_rfc3339("2026-10-29T09:30:00Z")
                 .unwrap()
                 .to_utc(),

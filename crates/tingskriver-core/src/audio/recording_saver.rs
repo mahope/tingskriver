@@ -22,6 +22,7 @@ use crate::host::{HostExt, HostHandle};
 
 use super::audio_processing::create_meeting_folder;
 use super::finalize::{finalize_raw_tracks, AudioSaveStatus, MIXED_FILE, RAW_DIR};
+use super::recording_state::MicrophoneGap;
 use super::recording_writer::{spawn_writer, StorageSender, WriterHandle, WriterObserver};
 use super::track_writer::StorageErrorKind;
 
@@ -64,6 +65,9 @@ pub struct MeetingMetadata {
     /// When the system ended it, RFC 3339 local time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
+    /// The parts recorded without the microphone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub microphone_gaps: Vec<MicrophoneGap>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -129,6 +133,8 @@ pub struct RecordingSaver {
     /// Set when sleep or logoff ends the recording; written with the
     /// completed metadata, so no later rewrite can lose it.
     ended_by: Option<(String, String)>,
+    /// Written with the completed metadata too.
+    microphone_gaps: Vec<MicrophoneGap>,
 }
 
 impl RecordingSaver {
@@ -140,12 +146,18 @@ impl RecordingSaver {
             transcript_segments: Arc::new(Mutex::new(Vec::new())),
             writer: None,
             ended_by: None,
+            microphone_gaps: Vec::new(),
         }
     }
 
     /// The system ends this recording (`cause`, `at`): `metadata.json` says so.
     pub fn set_ended_by(&mut self, cause: &str, at: &str) {
         self.ended_by = Some((cause.to_string(), at.to_string()));
+    }
+
+    /// The parts recorded without the microphone: `metadata.json` says so.
+    pub fn set_microphone_gaps(&mut self, gaps: Vec<MicrophoneGap>) {
+        self.microphone_gaps = gaps;
     }
 
     /// Set the meeting name for this recording session
@@ -264,6 +276,7 @@ impl RecordingSaver {
             audio_status: None,
             ended_by: None,
             ended_at: None,
+            microphone_gaps: Vec::new(),
         };
 
         // Write initial metadata.json
@@ -388,6 +401,7 @@ impl RecordingSaver {
                 metadata.ended_by = Some(cause.clone());
                 metadata.ended_at = Some(at.clone());
             }
+            metadata.microphone_gaps = self.microphone_gaps.clone();
             metadata.completed_at = Some(chrono::Utc::now().to_rfc3339());
             if let Some(clock) = recording_duration {
                 if (clock - audio_duration).abs() > 1.0 {
@@ -519,6 +533,7 @@ mod tests {
             audio_status: None,
             ended_by: ended.map(|(cause, _)| cause.to_string()),
             ended_at: ended.map(|(_, at)| at.to_string()),
+            microphone_gaps: Vec::new(),
         }
     }
 
@@ -531,6 +546,7 @@ mod tests {
         // An ordinary stop leaves the keys out, and old files without them still load.
         let plain = serde_json::to_value(metadata(None)).unwrap();
         assert!(plain.get("ended_by").is_none() && plain.get("ended_at").is_none());
+        assert!(plain.get("microphone_gaps").is_none());
         let back: MeetingMetadata = serde_json::from_value(plain).unwrap();
         assert_eq!(back.ended_by, None);
     }

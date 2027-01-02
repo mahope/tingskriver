@@ -105,7 +105,7 @@ pub(super) fn disabled_select(
 
 /// A rounded tinted box with a status text: the Beta banner and info box
 /// (`bg-warning/10 border-warning/30`, `bg-primary/10 border-primary/30`).
-pub(super) fn tinted_box(
+pub(crate) fn tinted_box(
     id: &'static str,
     color: gpui::Hsla,
     icon: Option<IconName>,

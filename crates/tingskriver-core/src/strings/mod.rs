@@ -512,6 +512,9 @@ catalogue! {
     RECORDING_DEVICE_SWITCHED = "Mikrofonen er skiftet til {value}. Optagelsen fortsætter som normalt.";
     RECORDING_DEVICE_SWITCH_FAILED = "Vi kunne ikke skifte til {value}. Optagelsen fortsætter på den forrige mikrofon, hvis den stadig virker.";
     RECORDING_DEVICE_LOST = "Mikrofonen {value} kunne ikke genoprettes. Der optages kun systemlyd. Stop og start optagelsen igen for at rette det.";
+    // GPUI: the same as a message, which also reaches a closed window.
+    RECORDING_MICROPHONE_GONE = "Mikrofonen er væk";
+    RECORDING_MICROPHONE_GONE_TEXT = "Optagelsen fortsætter uden den. Tilslut mikrofonen igen, eller stop og start optagelsen.";
     RECORDING_ERROR_MICROPHONE_TITLE = "Mikrofonen er ikke tilgængelig";
     RECORDING_ERROR_MICROPHONE = "Tingskriver kan ikke bruge din mikrofon. Tjek at:\n• mikrofonen er sluttet til\n• Tingskriver har adgang til mikrofonen i Windows under Indstillinger > Anonymitet og sikkerhed\n• ingen anden app bruger mikrofonen";
     RECORDING_ERROR_SYSTEM_TITLE = "Systemlyd er ikke tilgængelig";
@@ -569,6 +572,11 @@ catalogue! {
     RECOVERY_DELETED = "Mødet er slettet";
     // ---- Job 4: the meeting document (frontend/src/components/MeetingDetails) ----
     DOC_LOADING = "Henter mødet …";
+    // GPUI: on the page of a meeting that lost its microphone.
+    DOC_MICROPHONE_GAPS = "Mikrofonen var væk {gaps}. Imens blev mødet optaget uden den.";
+    DOC_MICROPHONE_GAP = "fra {start} til {end}";
+    DOC_MICROPHONE_GAP_AND = " og ";
+    DOC_MICROPHONE_GAP_END = "slutningen";
     DOC_LOAD_FAILED = "Mødet kunne ikke indlæses. Prøv at åbne det igen.";
     DOC_RENAME = "Omdøb mødet";
     DOC_SHARED = "Må deles med AI-værktøjer";

@@ -50,7 +50,8 @@ catalogue! {
     // notifications/types.rs:116-135 (Notifikationer om start og slut).
     NOTIFY_APP = "Tingskriver";
     NOTIFY_STARTED = "Optagelsen er startet. Husk at fortælle de andre i mødet, at du optager.";
-    NOTIFY_STOPPED = "Optagelsen er stoppet og gemt";
+    // Tauri says "stoppet og gemt", but the audio is still being saved.
+    NOTIFY_STOPPED = "Optagelsen er stoppet. Mødet bliver gemt nu.";
     // GPUI: a Windows notification when the recorder reports an error while
     // the window is closed. The details wait in the window.
     NOTIFY_PROBLEM = "Der er et problem med optagelsen. Åbn Tingskriver for at se mere.";

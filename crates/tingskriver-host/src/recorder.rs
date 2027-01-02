@@ -279,6 +279,12 @@ fn apply_event(state: &mut RecorderState, name: &str, payload: &Value) -> Vec<Ef
             if let Some(device) = text(payload, "device_name") {
                 state.notice = Some(DeviceNotice::Lost(device));
             }
+            // The status bar is only seen with the window open.
+            effects.push(Effect::Notice(Notice::Error {
+                title: strings::RECORDING_MICROPHONE_GONE.to_string(),
+                text: Some(strings::RECORDING_MICROPHONE_GONE_TEXT.to_string()),
+                sticky: true,
+            }));
         }
         "mic-unavailable" => effects.push(Effect::Notice(Notice::error(
             strings::RECORDING_MIC_UNAVAILABLE,

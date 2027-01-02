@@ -483,10 +483,18 @@ fn microphone_events_become_notices() {
         Some(DeviceNotice::Switched("Headset (USB)".into()))
     );
     assert_eq!(state.microphone.as_deref(), Some("Headset (USB)"));
-    apply_event(
-        &mut state,
-        "mic-recovery-exhausted",
-        &json!({"device_name": "Headset (USB)"}),
+    // The window may be closed, so the loss is a message too.
+    assert_eq!(
+        apply_event(
+            &mut state,
+            "mic-recovery-exhausted",
+            &json!({"device_name": "Headset (USB)"}),
+        ),
+        vec![Effect::Notice(Notice::Error {
+            title: strings::RECORDING_MICROPHONE_GONE.into(),
+            text: Some(strings::RECORDING_MICROPHONE_GONE_TEXT.into()),
+            sticky: true,
+        })]
     );
     assert_eq!(
         state.notice,
@@ -499,6 +507,12 @@ fn microphone_events_become_notices() {
         "mic-swap-failed",
         &json!({"device_name": "X", "error": "manager gone"}),
     );
+    assert!(apply_event(
+        &mut idle,
+        "mic-recovery-exhausted",
+        &json!({"device_name": "X"})
+    )
+    .is_empty());
     assert_eq!(idle.notice, None);
     assert_eq!(
         apply_event(&mut idle, "mic-unavailable", &json!({})),

@@ -1071,6 +1071,28 @@ static MIC_FALLBACK_FAILED_ATTEMPTS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 const MAX_MIC_FALLBACK_ATTEMPTS: u32 = 3;
 
+/// The recording goes on without its microphone since `start` (seconds into
+/// it): tell the user, and keep it for the meeting.
+pub(super) fn microphone_lost(
+    app: &HostHandle,
+    session: &super::RecordingState,
+    device_name: &str,
+    start: f64,
+) {
+    session.note_microphone_lost(start);
+    if let Err(e) = app.emit(
+        "mic-recovery-exhausted",
+        serde_json::json!({ "device_name": device_name }),
+    ) {
+        warn!("Failed to emit mic-recovery-exhausted: {e}");
+    }
+}
+
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn recorded_seconds(session: &super::RecordingState) -> f64 {
+    session.get_active_recording_duration().unwrap_or(0.0)
+}
+
 /// Perform mic hot-swap using phased locking — never holds RECORDING_MANAGER during I/O
 /// except the brief mic-stream stop in Phase 1.
 /// If CPAL hangs during stream creation, only this task blocks; stop flow stays unblocked.
@@ -1389,9 +1411,11 @@ async fn trigger_mic_fallback_to_default(
             );
             let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
             if n == MAX_MIC_FALLBACK_ATTEMPTS {
-                let _ = app.emit(
-                    "mic-recovery-exhausted",
-                    serde_json::json!({ "device_name": disconnected_name }),
+                microphone_lost(
+                    &app,
+                    &session,
+                    &disconnected_name,
+                    recorded_seconds(&session),
                 );
             }
             return;
@@ -1424,9 +1448,11 @@ async fn trigger_mic_fallback_to_default(
                 );
                 let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
                 if n == MAX_MIC_FALLBACK_ATTEMPTS {
-                    let _ = app.emit(
-                        "mic-recovery-exhausted",
-                        serde_json::json!({ "device_name": disconnected_name }),
+                    microphone_lost(
+                        &app,
+                        &session,
+                        &disconnected_name,
+                        recorded_seconds(&session),
                     );
                 }
                 return;
@@ -1445,9 +1471,11 @@ async fn trigger_mic_fallback_to_default(
                 );
                 let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
                 if n == MAX_MIC_FALLBACK_ATTEMPTS {
-                    let _ = app.emit(
-                        "mic-recovery-exhausted",
-                        serde_json::json!({ "device_name": disconnected_name }),
+                    microphone_lost(
+                        &app,
+                        &session,
+                        &disconnected_name,
+                        recorded_seconds(&session),
                     );
                 }
                 return;
@@ -1518,6 +1546,7 @@ async fn trigger_mic_fallback_to_default(
                 fallback_name
             );
             MIC_FALLBACK_FAILED_ATTEMPTS.store(0, Ordering::SeqCst);
+            session.note_microphone_back(recorded_seconds(&session));
         }
         Err(e) => {
             error!("[MIC_FALLBACK] Fallback swap failed: {}", e);
@@ -1526,9 +1555,11 @@ async fn trigger_mic_fallback_to_default(
             }
             let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
             if n == MAX_MIC_FALLBACK_ATTEMPTS {
-                let _ = app.emit(
-                    "mic-recovery-exhausted",
-                    serde_json::json!({ "device_name": disconnected_name }),
+                microphone_lost(
+                    &app,
+                    &session,
+                    &disconnected_name,
+                    recorded_seconds(&session),
                 );
             }
         }

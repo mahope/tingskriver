@@ -874,11 +874,11 @@ fn lifecycle_shown(started: bool, reminder_on: bool, notify: bool) -> LifecycleS
     }
 }
 
-/// "…er stoppet og gemt" replaces "Optagelsen er startet…" in the operating
+/// "Optagelsen er stoppet…" replaces "Optagelsen er startet…" in the operating
 /// system's notification center.
 const LIFECYCLE_TAG: &str = "recording";
 
-/// "Optagelsen er startet…" or "…er stoppet og gemt" (Tauri's system
+/// "Optagelsen er startet…" or "Optagelsen er stoppet…" (Tauri's system
 /// notifications). It goes to the operating system's notification center
 /// and, when the window is open, to the window too.
 pub(crate) fn show_lifecycle(started: bool, cx: &mut App) {

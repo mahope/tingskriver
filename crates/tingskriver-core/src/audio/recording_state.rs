@@ -111,6 +111,15 @@ pub struct RecordingStats {
     pub last_activity: Option<Instant>,
 }
 
+/// A part of the recording made without its microphone, in seconds into the
+/// recording. Without an `end`, the microphone did not come back.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MicrophoneGap {
+    pub start: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
+}
+
 /// Unified state management for audio recording
 pub struct RecordingState {
     system_generation: Mutex<SystemGeneration>,
@@ -159,6 +168,8 @@ pub struct RecordingState {
     // Device names whose capture stream reported an error, per stream kind,
     // until the device follower takes them.
     mic_stream_error: Mutex<Option<String>>,
+    /// The parts of the recording made without its microphone.
+    microphone_gaps: Mutex<Vec<MicrophoneGap>>,
     system_stream_error: Mutex<Option<String>>,
 }
 
@@ -262,6 +273,7 @@ impl RecordingState {
             mic_peak_bits: AtomicU32::new(0),
             system_peak_bits: AtomicU32::new(0),
             mic_stream_error: Mutex::new(None),
+            microphone_gaps: Mutex::new(Vec::new()),
             system_stream_error: Mutex::new(None),
         })
     }
@@ -343,8 +355,34 @@ impl RecordingState {
         }
     }
 
+    fn microphone_gap_list(&self) -> std::sync::MutexGuard<'_, Vec<MicrophoneGap>> {
+        self.microphone_gaps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The recording goes on without its microphone since `start`.
+    pub fn note_microphone_lost(&self, start: f64) {
+        let mut gaps = self.microphone_gap_list();
+        if gaps.last().is_none_or(|gap| gap.end.is_some()) {
+            gaps.push(MicrophoneGap { start, end: None });
+        }
+    }
+
+    /// A microphone records again.
+    pub fn note_microphone_back(&self, at: f64) {
+        if let Some(gap) = self.microphone_gap_list().last_mut() {
+            gap.end.get_or_insert(at);
+        }
+    }
+
+    pub fn microphone_gaps(&self) -> Vec<MicrophoneGap> {
+        self.microphone_gap_list().clone()
+    }
+
     // Recording control
     pub fn start_recording(&self) -> Result<()> {
+        self.microphone_gap_list().clear();
         self.active_origin_ns.store(clock_ns(), Ordering::Release);
         self.is_recording.store(true, Ordering::SeqCst);
         *self
@@ -812,6 +850,7 @@ impl Default for RecordingState {
             mic_peak_bits: AtomicU32::new(0),
             system_peak_bits: AtomicU32::new(0),
             mic_stream_error: Mutex::new(None),
+            microphone_gaps: Mutex::new(Vec::new()),
             system_stream_error: Mutex::new(None),
         }
     }

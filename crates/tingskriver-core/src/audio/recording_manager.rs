@@ -324,6 +324,8 @@ impl RecordingManager {
         let recording_duration = self.state.get_active_recording_duration();
         info!("Recording duration from state: {:?}s", recording_duration);
 
+        self.recording_saver
+            .set_microphone_gaps(self.state.microphone_gaps());
         let result = self
             .recording_saver
             .stop_and_save(app, recording_duration)
