@@ -72,7 +72,7 @@ Branch pushes that touch the installer files, and manual runs (`workflow_dispatc
 Locally on Windows (the vpk version must equal the `velopack` crate in `crates/tingskriver-app/Cargo.toml`):
 
 ```powershell
-dotnet tool install -g vpk --version 1.2.161
+dotnet tool install -g vpk --version 1.3.39-g8d2844f
 cargo build --release -p tingskriver-app
 pwsh installer/pack.ps1 -Version 0.5.1-dev.1 -Exe target/release/tingskriver-app.exe
 # installer/Releases/upload/ holds the release files
