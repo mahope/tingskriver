@@ -21,7 +21,7 @@ pub enum CopyKind {
     BeforeUpgrade,
     /// Taken because the database did not open.
     FailedOpen,
-    /// The app stopped while copying. Of no use, but it holds meetings.
+    /// The app stopped while copying. Perhaps not whole, but it holds meetings.
     Unfinished,
 }
 

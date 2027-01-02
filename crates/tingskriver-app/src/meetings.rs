@@ -509,9 +509,13 @@ impl MeetingsView {
         let palette = ui::palette(cx);
         let muted = palette.muted_foreground;
         // A copy of the database still has the meeting.
-        let question = match self.model.read(cx).settings.database_copies.first() {
+        let settings = &self.model.read(cx).settings;
+        let question = match settings.database_copies.first() {
             Some(newest) => {
                 strings::meeting_delete_confirm_copy(&format_da::date(newest.taken.date()))
+            }
+            None if settings.copies_unreadable => {
+                strings::MEETING_DELETE_CONFIRM_COPIES_UNREADABLE.to_string()
             }
             None => strings::MEETING_DELETE_CONFIRM.to_string(),
         };
