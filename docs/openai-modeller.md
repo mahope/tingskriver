@@ -26,10 +26,12 @@ Alle skifter til den billigste af de nye, så en opdatering ikke vælger en dyre
 
 - Et gemt valg af en model på listen skiftes, når appen starter (`settings` og `transcript_settings`) eller læser `providers.json`.
 - Et tomt valg bliver ved med at være tomt og følger udbyderens standard.
-- En egen model (fx `ft:…`) eller en model, der ikke står på listen, røres ikke.
+- En egen model (fx `ft:…`) eller en model, der ikke står på listen, røres ikke. En `ft:`-model lukker sammen med sin grundmodel, og så skal brugeren selv vælge en ny.
 - Samme modelnavn hos en anden udbyder (OpenRouter, Azure, egen server) røres ikke. Kun adresser under `api.openai.com` tæller.
 
 ## Forskelle i kaldet
 
 - OpenAIs nuværende tekstmodeller bruger `max_completion_tokens` og afviser `temperature` og `top_p`. Kald til `api.openai.com` tilpasses, kald til andre adresser gør ikke.
+- Modellerne ræsonnerer, før de svarer, og det tæller med i grænsen. Har kaldet en grænse (fx titlen på et møde), beder appen `gpt-6-luna`, `gpt-6.1-terra` og `gpt-5.6`-modellerne om at lade være. Andre modeller, fx `gpt-6.2-sol`, kan ikke lade være og får 25.000 tokens oveni.
+- `backend/` bruger Responses API til OpenAI, fordi strukturerede svar bruger funktionskald, som Chat Completions afviser, mens modellen ræsonnerer.
 - `gpt-transcribe` bruger `languages[]` i stedet for `language` og svarer kun med ren tekst. Den giver hverken tidsstempler eller talere. Skal et kald bruge tidsstempler, springes den over, før lyden sendes, og næste led i kæden tager over.

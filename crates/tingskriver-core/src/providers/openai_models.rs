@@ -58,6 +58,9 @@ const RETIRED_CHAT: &[&str] = &[
     "gpt-4o-2024-05-13",
     "chatgpt-4o-latest",
     "gpt-5-chat-latest",
+    "gpt-5.1-chat-latest",
+    "gpt-5.2-chat-latest",
+    "gpt-5.3-chat-latest",
     "o1",
     "o1-2024-12-17",
     "o1-mini",
@@ -108,20 +111,46 @@ pub fn is_text_only_transcription(model: &str) -> bool {
         .eq_ignore_ascii_case(DEFAULT_TRANSCRIPTION_MODEL)
 }
 
+/// Models that answer without reasoning when asked to. The others, such as
+/// `gpt-6.2-sol`, reject the request.
+const REASONING_OPTIONAL: [&str; 5] = [
+    "gpt-6-luna",
+    "gpt-6.1-terra",
+    "gpt-5.6-luna",
+    "gpt-5.6-terra",
+    "gpt-5.6-sol",
+];
+
+/// Room for reasoning on top of the answer, as OpenAI recommends.
+const REASONING_RESERVE: u64 = 25_000;
+
 /// Make a chat request acceptable to OpenAI's current models: they reason
 /// before they answer, want `max_completion_tokens` instead of `max_tokens`
-/// and reject sampling parameters. Other addresses get the body unchanged.
+/// and reject sampling parameters. The limit includes the reasoning, so with a
+/// limit the model is asked not to reason, or gets room for it. Other
+/// addresses get the body unchanged.
 pub fn adapt_chat_body(base_url: &str, body: &mut Value) {
     if !is_openai_api(base_url) {
         return;
     }
-    if let Some(body) = body.as_object_mut() {
-        if let Some(limit) = body.remove("max_tokens") {
-            body.insert("max_completion_tokens".to_string(), limit);
-        }
-        body.remove("temperature");
-        body.remove("top_p");
+    let Some(body) = body.as_object_mut() else {
+        return;
+    };
+    body.remove("temperature");
+    body.remove("top_p");
+    let Some(mut limit) = body.remove("max_tokens") else {
+        return;
+    };
+    let model = body.get("model").and_then(Value::as_str).unwrap_or("");
+    if REASONING_OPTIONAL
+        .iter()
+        .any(|m| m.eq_ignore_ascii_case(model.trim()))
+    {
+        body.insert("reasoning_effort".to_string(), "none".into());
+    } else if let Some(answer) = limit.as_u64() {
+        limit = (answer + REASONING_RESERVE).into();
     }
+    body.insert("max_completion_tokens".to_string(), limit);
 }
 
 /// Replace retired models in the provider settings. Returns whether anything
@@ -454,11 +483,31 @@ mod tests {
 
     #[test]
     fn chat_parameters_are_adapted_for_openai_only() {
-        let original = json!({"model": "m", "max_tokens": 100, "temperature": 0.2, "top_p": 0.9});
+        let original = json!({
+            "model": "gpt-6.2-sol", "max_tokens": 100, "temperature": 0.2, "top_p": 0.9
+        });
         let mut body = original.clone();
         adapt_chat_body("http://localhost:8000/v1", &mut body);
         assert_eq!(body, original);
         adapt_chat_body(OPENAI_BASE_URL, &mut body);
-        assert_eq!(body, json!({"model": "m", "max_completion_tokens": 100}));
+        assert_eq!(
+            body,
+            json!({"model": "gpt-6.2-sol", "max_completion_tokens": 25_100})
+        );
+
+        let mut body = json!({"model": "gpt-6-luna", "max_tokens": 100});
+        adapt_chat_body(OPENAI_BASE_URL, &mut body);
+        assert_eq!(
+            body,
+            json!({
+                "model": "gpt-6-luna",
+                "max_completion_tokens": 100,
+                "reasoning_effort": "none"
+            })
+        );
+
+        let mut body = json!({"model": "gpt-6-luna"});
+        adapt_chat_body(OPENAI_BASE_URL, &mut body);
+        assert_eq!(body, json!({"model": "gpt-6-luna"}), "no limit, no change");
     }
 }

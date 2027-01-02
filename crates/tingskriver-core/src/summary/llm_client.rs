@@ -778,6 +778,97 @@ mod tests {
         assert_eq!(response.completion(false).unwrap().content, "Afkortet");
     }
 
+    /// Answers one chat request the way OpenAI documents it: the current models
+    /// reason unless told not to, the reasoning counts against the limit, and
+    /// parameters they do not know are an error.
+    fn openai_reply(request: &serde_json::Value) -> (u16, serde_json::Value) {
+        const REASONING: u64 = 2_000;
+        let refuse = |what: &str| (400, json!({"error": {"message": what}}));
+        let model = request["model"].as_str().unwrap();
+        let reasons = request["reasoning_effort"] != "none";
+        if request.get("max_tokens").is_some() {
+            return refuse("max_tokens is not supported, use max_completion_tokens");
+        }
+        if !reasons && model == "gpt-6.2-sol" {
+            return refuse("reasoning_effort none is not supported");
+        }
+        if reasons && (request.get("temperature").is_some() || request.get("top_p").is_some()) {
+            return refuse("sampling parameters are not supported");
+        }
+        let limit = request["max_completion_tokens"]
+            .as_u64()
+            .unwrap_or(u64::MAX);
+        let (content, finish) = if reasons && limit <= REASONING {
+            ("", "length")
+        } else {
+            ("Budgetmøde", "stop")
+        };
+        let choice = json!({"finish_reason": finish, "message": {"content": content}});
+        (200, json!({"choices": [choice]}))
+    }
+
+    #[tokio::test]
+    async fn a_low_limit_leaves_room_for_the_answer_at_openai() {
+        use crate::providers::openai_models::CHAT_MODELS;
+        use crate::providers::{secrets::MemoryKeyStore, ProviderService, ProvidersConfig};
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        ProviderService::new(&path, Arc::new(MemoryKeyStore::default()))
+            .save(&ProvidersConfig::default())
+            .unwrap();
+
+        for model in CHAT_MODELS {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let request = read_http_request(&mut stream).await;
+                let (status, body) = openai_reply(&request_json(&request));
+                let body = body.to_string();
+                let response = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            });
+            // OpenAI's own name, answered by the server above.
+            let client = Client::builder()
+                .no_proxy()
+                .resolve("api.openai.com", address)
+                .build()
+                .unwrap();
+            let endpoint = format!("http://api.openai.com:{}/v1", address.port());
+            let result = timeout(
+                Duration::from_secs(5),
+                generate_summary(
+                    &client,
+                    &LLMProvider::CustomOpenAI,
+                    model,
+                    "test-key",
+                    "system",
+                    "user",
+                    None,
+                    Some(&endpoint),
+                    Some(crate::summary::names::TITLE_MAX_TOKENS),
+                    Some(0.2),
+                    Some(0.9),
+                    Some(&path),
+                    None,
+                ),
+            )
+            .await
+            .unwrap();
+            server.await.unwrap();
+            assert_eq!(
+                result.map(|completion| completion.content).as_deref(),
+                Ok("Budgetmøde"),
+                "{model}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn polish_http_completion_preserves_layer_one_on_truncation() {
         use crate::dictation::logic::{engine, modes, polish_guard};
