@@ -1,0 +1,75 @@
+name: Upgrade test (Windows)
+
+# Installs the newest stable version, gives it synthetic meetings and
+# recordings, lets it update itself to this build, goes back and forward again,
+# and requires every row and file to survive (installer/upgrade-test.ps1,
+# docs/database-migrationer.md). Publishes nothing and reads no secrets.
+
+on:
+  pull_request:
+    paths:
+      - 'installer/upgrade*'
+      - 'scripts/tests/test_upgrade_data.py'
+      - 'crates/tingskriver-core/migrations/**'
+      - 'crates/tingskriver-core/src/database/manager.rs'
+      - 'crates/tingskriver-app/src/update.rs'
+      - '.github/workflows/upgrade-test.yml'
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Published version to upgrade from
+        type: string
+        default: '0.5.2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    uses: ./.github/workflows/velopack-package.yml
+
+  upgrade:
+    name: Upgrade, roll back and upgrade again
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      FROM: ${{ inputs.from || '0.5.2' }}
+    steps:
+      # sqlx checks migration checksums; CRLF checkouts break them.
+      - name: Disable CRLF conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: The check finds lost data
+        run: python -X utf8 scripts/tests/test_upgrade_data.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.package.outputs.artifact }}
+          path: new
+      - name: Download the published version and its migrations
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "app-v$FROM" --repo "$GITHUB_REPOSITORY" --pattern Tingskriver-Setup.exe --dir old
+          git fetch --depth 1 origin "refs/tags/app-v$FROM:refs/tags/app-v$FROM"
+          mkdir -p old/source
+          git archive "app-v$FROM" crates/tingskriver-core/migrations | tar -x -C old/source
+      - name: Upgrade, roll back and upgrade again
+        shell: pwsh
+        run: >-
+          ./installer/upgrade-test.ps1 -OldSetup old/Tingskriver-Setup.exe -OldVersion $env:FROM
+          -OldMigrations old/source/crates/tingskriver-core/migrations
+          -NewFiles new -NewVersion ${{ needs.package.outputs.version }} -OutputDir upgrade-out
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: upgrade-test-files
+          path: upgrade-out/*
+          if-no-files-found: warn
+          retention-days: 14
