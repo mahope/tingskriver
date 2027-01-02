@@ -5,9 +5,14 @@ pub fn valid_viewport(actual: (u32, u32), expected: (u32, u32), minimum: (u32, u
 pub fn changed_pixels(expected: &[u8], actual: &[u8], tolerance: u8) -> usize {
     assert_eq!(expected.len(), actual.len());
     assert_eq!(expected.len() % 4, 0);
+    // Whole blocks are compared first: most of two screenshots is identical, and
+    // going through every pixel is slow in a debug build.
+    const BLOCK: usize = 4 * 256;
     expected
-        .chunks_exact(4)
-        .zip(actual.chunks_exact(4))
+        .chunks(BLOCK)
+        .zip(actual.chunks(BLOCK))
+        .filter(|(a, b)| a != b)
+        .flat_map(|(a, b)| a.chunks_exact(4).zip(b.chunks_exact(4)))
         .filter(|(a, b)| {
             a.iter()
                 .zip(b.iter())
@@ -59,5 +64,15 @@ mod tests {
             super::changed_pixels(&[10, 20, 30, 255], &[40, 20, 30, 255], 2),
             1
         );
+    }
+
+    #[test]
+    fn changes_are_counted_in_every_block_and_in_a_short_last_one() {
+        let expected = vec![10; 4 * 256 * 3 + 4 * 5];
+        let mut actual = expected.clone();
+        for pixel in [0, 255, 256, 700, 256 * 3 + 4] {
+            actual[pixel * 4 + 1] = 40;
+        }
+        assert_eq!(super::changed_pixels(&expected, &actual, 2), 5);
     }
 }
