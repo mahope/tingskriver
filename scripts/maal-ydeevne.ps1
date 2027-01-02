@@ -385,7 +385,8 @@ function Get-LogLatencies([int]$Max) {
         } finally { $sr.Dispose() }
     }
     if ($rows.Count -gt $Max) { return @($rows | Select-Object -Last $Max) }
-    return @($rows)
+    # @(...) om en List[object] fejler i PowerShell ("Argument types do not match").
+    return $rows.ToArray()
 }
 
 # Kører en SELECT mod en kopi af dictation.sqlite. Returnerer @{ Status; Lines }.
