@@ -4,11 +4,16 @@ Baseline og budgetter for Tingskriver på Windows. Tallene måles med `scripts/m
 
 ## Kør målingen
 
-Krav: Windows 11 med PowerShell 5.1 (ingen andre værktøjer). Appen skal være installeret i `%LOCALAPPDATA%\TingskriverApp\current\tingskriver-app.exe` og være lukket (også i tray). Ingen optagelse må være i gang.
+Krav: Windows 11 med PowerShell 5.1 (ingen andre værktøjer). Appen skal være installeret i `%LOCALAPPDATA%\TingskriverApp\current\tingskriver-app.exe` og være lukket (også i tray). Ingen optagelse må være i gang eller ufærdig.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\maal-ydeevne.ps1
+$proeve = New-Item -ItemType Directory (Join-Path $env:TEMP "tingskriver-proeve-$(Get-Random)")
+powershell -ExecutionPolicy Bypass -File scripts\maal-ydeevne.ps1 -DataMappe $proeve
 ```
+
+Prøvemappen skal være tom. Scriptet lægger filen `kun-opdigtede-data.txt` i den, så den kan bruges igen. Den må aldrig være din egen datamappe eller en kopi af den: appen kan sende afleveringer, der venter i kopien. En tom mappe viser førstegangsguiden uden modeller, så brug samme slags mappe til baseline og måling.
+
+Brug ikke pc'en under målingen (ca. 7 minutter): vinduet åbner fem gange, og genveje og diktering virker mod prøvemappen imens.
 
 Nyttige parametre:
 
@@ -18,8 +23,8 @@ Nyttige parametre:
 | `-EfterMinutter N` | mål hukommelsen igen N minutter efter tomgangsmålingen (fx 60 for en time). Scriptet skjuler vinduet i tray før ventetiden, så målingen er en tray-måling | 0 (fra) |
 | `-Dikteringer N` | antal seneste dikteringer i p50/p95 | 50 |
 | `-TomgangSekunder N` | ventetid før hukommelsesmåling | 60 |
-| `-ExeSti` | anden sti til appen, fx den gamle app i `%LOCALAPPDATA%\Tingskriver\tingskriver.exe`. Filnavnet bestemmer, hvilken proces og logfil der læses | `%LOCALAPPDATA%\TingskriverApp\current\tingskriver-app.exe` |
-| `-DataMappe` | kør appen på en anden datamappe, og læs dikteringerne dér. Loggen læses ikke. Kun den nye app | din egen datamappe |
+| `-ExeSti` | anden sti til appen. Filnavnet bestemmer, hvilken proces og logfil der læses. Den gamle app (`tingskriver.exe`) kan kun måles med `-KunDiktering` og `-KunHukommelse` | `%LOCALAPPDATA%\TingskriverApp\current\tingskriver-app.exe` |
+| `-DataMappe` | prøvemappen, appen startes på; skal angives, når scriptet starter appen. Dikteringerne læses også dér, og loggen læses ikke | |
 | `-KunDiktering` | læs kun dikteringstid, start ikke appen | |
 | `-KunHukommelse` | mål hukommelse og CPU på en app der allerede kører (fx efter et møde); rører ikke appen | |
 | `-KunKoldstart -KoldLog fil.txt` | én koldstart pr. kørsel; medianen over filens linjer vises | |
@@ -28,13 +33,16 @@ Nyttige parametre:
 
 Med `-EfterMinutter 60` og 5 gentagelser tager en kørsel over 5 timer. Brug i stedet `-Repetitioner 1 -EfterMinutter 60` til tray-målingen og de normale fem gentagelser til resten.
 
-Scriptet skriver en markdown-tabel og en JSON-blok. Sæt tabellen ind under "Resultater" nedenfor. Scriptet ændrer intet: det starter og lukker kun appen (`CloseMainWindow`, derefter `Stop-Process` efter 10 s), læser logfilerne og læser en midlertidig kopi af `dictation.sqlite`. Eneste fil det kan skrive er `-KoldLog`, hvis du angiver den.
+Scriptet skriver en markdown-tabel og en JSON-blok. Sæt tabellen ind under "Resultater" nedenfor. Scriptet stopper kun den proces, det selv har startet, med dens underprocesser (`CloseMainWindow`, derefter et hårdt stop efter 10 s). Det læser logfilerne og en midlertidig kopi af `dictation.sqlite`, og det slår appens opdatering fra under målingen.
 
-Appen skjuler sig i tray ved `CloseMainWindow` og afslutter ikke selv, så lukningen ender normalt i `Stop-Process` på appen og dens underprocesser. Varmstart måles derfor efter et kill, ikke efter et pænt afslut.
+Appen selv skriver i prøvemappen og i den fælles log i `%LOCALAPPDATA%\dk.mahoje.tingskriver\logs`. Ved hver start gør den også ufærdige optagelser i musikmappen færdige, uanset datamappe. Derfor nægter scriptet at starte den, når der ligger en.
 
-Scriptet stopper uden at røre appen, hvis:
+Appen skjuler sig i tray ved `CloseMainWindow` og afslutter ikke selv, så lukningen ender normalt med et hårdt stop af appen og dens underprocesser. Varmstart måles derfor efter et kill, ikke efter et pænt afslut.
 
-- appen allerede kører (der kan være en optagelse i gang)
+Før hver start stopper scriptet uden at røre noget, hvis:
+
+- Tingskriver allerede kører, den gamle eller den nye (der kan være en optagelse i gang)
+- der ligger en ufærdig optagelse (en mappe med `.checkpoints`) i en af mapperne herunder
 - filer i optagelsesmappen er ændret de seneste 2 minutter: standardmappen `%USERPROFILE%\Music\tingskriver-recordings` og den mappe brugeren har valgt (`save_folder` i `%APPDATA%\dk.mahoje.tingskriver\recording_preferences.json`, læses kun)
 
 ## Metode
@@ -56,7 +64,7 @@ Scriptet stopper uden at røre appen, hvis:
 - **Optagelse af to spor** (budget 400 MB): kræver instrumentering i appen, som ikke findes endnu. **Tid fra tastetryk til optagelse** (budget 150 ms) står i `dictation_timings.start_ms` fra den version, der indeholder #12.
 - **Hold mikrofonen åben (#211).** `start_ms` måles nu til første ikke-tomme lydbuffer, ikke til `stream.play()`. Sammenligningen kræver to kørsler på en rigtig pc: diktér mindst 20 gange med "Hold mikrofonen åben" slået fra og 20 gange med den slået til (noter tidspunktet for skiftet), og beregn p50 af `start_ms` i `dictation_timings` for hvert interval af `created_at`. Hold-åben skal give den laveste p50.
 - **Dikteringstid kræver dikteringer.** Diktér mindst 20 gange, helst 10 af dem på omkring 15 s, før scriptet køres.
-- **Vindue der starter skjult i tray** bliver aldrig synligt. Scriptet melder det og tæller tiden ikke med.
+- **Vindue der starter skjult i tray** bliver aldrig synligt. Så stopper scriptet med exit 4, og der er ingen måling.
 
 ## Budgetter (foreslået)
 
