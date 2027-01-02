@@ -84,7 +84,7 @@ pwsh installer/pack.ps1 -Version 0.5.1-dev.1 -Exe target/release/tingskriver-app
 
 It does not cover: upgrade from the Tauri NSIS install, real audio devices and GPUs, a real sign-out and sign-in, or the Start menu and Desktop shortcuts. Those still need the manual VM test below (issues #22 and #45).
 
-`.github/workflows/upgrade-test.yml` covers the update itself. It runs on pull requests that touch the updater, the database manager or the migrations, and by hand. `installer/upgrade-test.ps1` installs the published 0.5.2 (another version with the `from` input), seeds synthetic meetings, notes and recordings with `installer/upgrade_data.py`, lets the old version update itself from a local folder, goes back to the old version, also on the copy of the database kept before the upgrade, and forward again, and compares every row and file after each step. It does not use the public feed. Raise the default version when a newer stable release is out.
+`.github/workflows/upgrade-test.yml` covers the update itself. It runs on pull requests that touch the updater, the database manager or the migrations, and by hand. `installer/upgrade-test.ps1` installs the published 0.5.2 (another version with the `from` input), checks its SHA-256, seeds synthetic meetings, notes, recordings, dictations, shortcuts and AI providers with `installer/upgrade_data.py`, lets the old version update itself from a local folder, goes back to the old version, also on the copy of the database kept before the upgrade, and forward again, and compares every row, file and setting after each step. It does not use the public feed. Raise the default version, with its SHA-256, when a newer stable release is out.
 
 ## Testing on a clean Windows VM
 

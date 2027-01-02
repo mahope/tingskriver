@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Upgrade from a published version to this build and back again on Windows,
-  with synthetic meetings, notes and recordings that must survive both ways.
+  with synthetic meetings, notes, recordings, dictations, shortcuts and AI
+  providers that must survive both ways.
   Used by .github/workflows/upgrade-test.yml.
 
 .DESCRIPTION
@@ -18,7 +19,7 @@
 param(
   [Parameter(Mandatory = $true)] [string] $OldSetup,
   [Parameter(Mandatory = $true)] [string] $OldVersion,
-  [Parameter(Mandatory = $true)] [string] $OldMigrations,
+  [Parameter(Mandatory = $true)] [string] $OldCore,
   [Parameter(Mandatory = $true)] [string] $NewFiles,
   [Parameter(Mandatory = $true)] [string] $NewVersion,
   [string] $OutputDir = 'upgrade-out'
@@ -33,6 +34,7 @@ $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tings
 $dataDir = Join-Path $env:APPDATA 'dk.mahoje.tingskriver'
 $logFile = Join-Path $env:LOCALAPPDATA 'dk.mahoje.tingskriver\logs\tingskriver-app.log'
 $backups = Join-Path $dataDir 'backups'
+$OldMigrations = Join-Path $OldCore 'migrations'
 $recordings = Join-Path ([Environment]::GetFolderPath('MyMusic')) 'tingskriver-recordings'
 $newMigrations = Join-Path $PSScriptRoot '..\crates\tingskriver-core\migrations'
 $dataScript = Join-Path $PSScriptRoot 'upgrade_data.py'
@@ -121,7 +123,7 @@ try {
   Write-Host "== 1. Install $OldVersion with a user's data"
   $env:TINGSKRIVER_UPDATE_FEED = 'off'
   Install $OldSetup
-  Invoke-Data @('seed', '--migrations', $OldMigrations)
+  Invoke-Data @('seed', '--migrations', $OldMigrations, '--store', (Join-Path $OldCore 'src\dictation\store.rs'))
   $log = Start-App 'Database opened' 60
   if (-not $log.Contains("Tingskriver $OldVersion (GPUI) starting")) { Fail "The installed app is not $OldVersion" }
   Stop-App
