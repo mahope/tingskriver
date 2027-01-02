@@ -239,45 +239,6 @@ async fn gpt_transcribe_gets_its_own_language_field_and_no_timestamps() {
     assert!(field(&requests[0], "response_format", "json"));
 }
 
-#[test]
-#[allow(clippy::disallowed_methods)] // Synchronous filesystem fixture.
-fn retired_openai_models_are_replaced_in_the_file_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let service = ProviderService::new(dir.path(), Arc::new(MemoryKeyStore::default()));
-    assert_eq!(service.save_replaced_models(), Ok(false), "no file yet");
-    assert!(!service.path().exists());
-
-    let mut config = ProvidersConfig::default();
-    for provider in &mut config.providers {
-        if provider.id == OPENAI_ID {
-            provider.transcription_model = Some("whisper-1".into());
-            provider.chat_model = Some("gpt-4o-mini".into());
-        }
-    }
-    let mut own = custom_provider("egen", "Egen", "https://ai.example.com/v1");
-    own.chat_model = Some("gpt-4o-mini".into());
-    config.providers.push(own);
-    service.save(&config).unwrap();
-
-    assert_eq!(service.save_replaced_models(), Ok(true));
-    let text = std::fs::read_to_string(service.path()).unwrap();
-    assert!(!text.contains("whisper-1"), "{text}");
-    assert_eq!(
-        text.matches("gpt-4o-mini").count(),
-        1,
-        "only the own server's"
-    );
-    assert!(text.contains("gpt-transcribe") && text.contains("gpt-6-luna"));
-
-    assert_eq!(service.save_replaced_models(), Ok(false));
-    assert_eq!(std::fs::read_to_string(service.path()).unwrap(), text);
-
-    // A file that cannot be read is an error and stays as it is.
-    std::fs::write(service.path(), b"{ikke json").unwrap();
-    assert!(service.save_replaced_models().is_err());
-    assert_eq!(std::fs::read(service.path()).unwrap(), b"{ikke json");
-}
-
 #[tokio::test]
 async fn a_saved_file_with_retired_openai_models_loads_with_the_new_ones() {
     let dir = tempfile::tempdir().unwrap();

@@ -103,12 +103,6 @@ class UpgradeDataTests(unittest.TestCase):
         self.change("providers.json", replace)
         result = self.run_script("check")
         self.assertEqual(result.returncode, 0, result.stderr)
-        # After the newer version has run, they must be replaced everywhere.
-        self.sql("UPDATE settings SET model = 'gpt-6-luna'")
-        self.assertEqual(self.run_script("check", "--model", "gpt-6-luna").returncode, 0)
-        self.change("providers.json", lambda p: p["providers"][0].update(chatModel="gpt-4o-mini"))
-        self.assertEqual(self.run_script("check").returncode, 0)
-        self.assert_caught("'gpt-6-luna' became 'gpt-4o-mini'", "--model", "gpt-6-luna")
         self.change("providers.json", lambda p: p["providers"][1].update(chatModel="gpt-6-luna"))
         self.assert_caught("providers.json.providers[1].chatModel")
 

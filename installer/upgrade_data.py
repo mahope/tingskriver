@@ -10,7 +10,7 @@ database (its tables come from that version's dictation/store.rs), the global
 shortcuts and the AI providers. It remembers every row, file and setting, and
 `check` requires all of it to be there unchanged. New columns and settings are
 fine. The only changes allowed are the OpenAI models that the newer version
-replaces (with its `--model` they must be) and, with `--copy`, the API keys: they must be gone from the copy
+replaces and, with `--copy`, the API keys: they must be gone from the copy
 kept before the upgrade. With
 `--migrations` the database must have exactly those migrations applied.
 Standard library only, and only invented data.
@@ -231,8 +231,6 @@ def check(args):
     problems += lost(dictation, read_dictation(Path(args.data)), "dictation", dictation)
     for name, before in SETTINGS.items():
         allowed = replaced(before) if name == "providers.json" else before
-        if args.model == NEW_MODEL:
-            before = allowed
         after = json.loads((Path(args.data) / name).read_text(encoding="utf-8"))
         problems += lost(before, after, name, allowed)
     if args.copy and KEY.encode() in (Path(args.data) / DATABASE).read_bytes():

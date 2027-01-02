@@ -61,37 +61,15 @@ impl ProviderService {
 
     /// `Ok(None)` when there is no file yet. A file that cannot be read is an
     /// error, never silently replaced by defaults.
-    pub fn load(&self) -> Result<Option<ProvidersConfig>, String> {
-        Ok(self.read()?.map(|mut config| {
-            super::openai_models::update_config(&mut config);
-            config
-        }))
-    }
-
-    /// Write the models that replace OpenAI's retired ones to the file, once
-    /// at startup. `load` replaces them too, so a failure here costs nothing.
-    /// Returns whether the file changed.
-    pub fn save_replaced_models(&self) -> Result<bool, String> {
-        let Some(mut config) = self.read()? else {
-            return Ok(false);
-        };
-        if !super::openai_models::update_config(&mut config) {
-            return Ok(false);
-        }
-        self.save(&config)?;
-        Ok(true)
-    }
-
-    /// The file as it is.
     #[allow(clippy::disallowed_methods)] // Synchronous disk worker.
-    fn read(&self) -> Result<Option<ProvidersConfig>, String> {
+    pub fn load(&self) -> Result<Option<ProvidersConfig>, String> {
         let path = self.path();
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("Udbyderindstillingerne kunne ikke læses: {e}")),
         };
-        let config: ProvidersConfig = serde_json::from_str(&text).map_err(|e| {
+        let mut config: ProvidersConfig = serde_json::from_str(&text).map_err(|e| {
             format!(
                 "Udbyderindstillingerne i {} er ødelagte: {e}",
                 path.display()
@@ -103,6 +81,8 @@ impl ProviderService {
                 config.version
             ));
         }
+        // Written back the next time the settings are saved.
+        super::openai_models::update_config(&mut config);
         Ok(Some(config))
     }
 

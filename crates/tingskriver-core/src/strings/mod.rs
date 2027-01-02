@@ -168,6 +168,8 @@ catalogue! {
     COPY_DELETE = "Slet kopien";
     COPY_DELETE_LABEL = "Slet kopien fra {value}";
     COPY_DELETE_CONFIRM = "Vil du slette kopien fra {value}? Dine møder i Tingskriver bliver ikke slettet, men du kan ikke længere bruge kopien til at gå tilbage til en tidligere version.";
+    COPY_DELETE_CONFIRM_FAILED = "Vil du slette kopien fra {value}? Den blev taget, da databasen ikke kunne åbnes. Dine møder i Tingskriver bliver ikke slettet. Mangler du møder fra dengang, så behold kopien, for de kan ligge i den.";
+    COPY_DELETE_CONFIRM_UNFINISHED = "Vil du slette den ufærdige kopi fra {value}? Den kan ikke bruges, og dine møder i Tingskriver bliver ikke slettet.";
     COPY_DELETED = "Kopien er slettet.";
     COPY_DELETE_FAILED = "Kopien kunne ikke slettes. Prøv igen.";
     STORAGE_FOOTER = "Databasen og modellerne ligger sammen i programmets datamappe, så alt er samlet ét sted.";
@@ -632,6 +634,8 @@ parameterized! {
     copy_details_unreadable => COPY_DETAILS_UNREADABLE;
     copy_delete_label => COPY_DELETE_LABEL;
     copy_delete_confirm => COPY_DELETE_CONFIRM;
+    copy_delete_confirm_failed => COPY_DELETE_CONFIRM_FAILED;
+    copy_delete_confirm_unfinished => COPY_DELETE_CONFIRM_UNFINISHED;
     search_no_match => SEARCH_NO_MATCH;
     measure_errors => MEASURE_ERRORS;
     measure_wer => MEASURE_WER;

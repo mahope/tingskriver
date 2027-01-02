@@ -227,7 +227,6 @@ pub async fn open_database(app_data_dir: PathBuf) -> DbState {
                 Ok(_) => {}
                 Err(error) => log::warn!("Could not expire orphaned AI proposals: {error}"),
             }
-            save_replaced_models(app_data_dir).await;
             DbState::Ready(db)
         }
         Err(error) => {
@@ -237,23 +236,6 @@ pub async fn open_database(app_data_dir: PathBuf) -> DbState {
             );
             DbState::Failed(DbFailure::from_error(&error.to_string(), database_path))
         }
-    }
-}
-
-/// Replace the OpenAI models that are shut down in `providers.json`; the
-/// database has them replaced when it opens.
-async fn save_replaced_models(app_data_dir: PathBuf) {
-    use tingskriver_core::providers::{secrets::CredentialManager, ProviderService};
-    let saved = tokio::task::spawn_blocking(move || {
-        ProviderService::new(&app_data_dir, std::sync::Arc::new(CredentialManager))
-            .save_replaced_models()
-    })
-    .await;
-    match saved {
-        Ok(Ok(true)) => log::info!("Replaced retired OpenAI models in the provider settings"),
-        Ok(Ok(false)) => {}
-        Ok(Err(error)) => log::warn!("Could not save the replaced OpenAI models: {error}"),
-        Err(error) => log::warn!("Could not save the replaced OpenAI models: {error}"),
     }
 }
 

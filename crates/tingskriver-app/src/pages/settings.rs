@@ -1427,7 +1427,12 @@ fn confirm_copy_delete(
     cx: &mut App,
 ) {
     let muted_color = palette(cx).muted_foreground;
-    let question = strings::copy_delete_confirm(&format_da::date_time(copy.taken));
+    let taken = format_da::date_time(copy.taken);
+    let question = match copy.kind {
+        CopyKind::BeforeUpgrade => strings::copy_delete_confirm(&taken),
+        CopyKind::FailedOpen => strings::copy_delete_confirm_failed(&taken),
+        CopyKind::Unfinished => strings::copy_delete_confirm_unfinished(&taken),
+    };
     window.open_dialog(cx, move |dialog, _, _| {
         let model = model.clone();
         let folder = copy.folder.clone();

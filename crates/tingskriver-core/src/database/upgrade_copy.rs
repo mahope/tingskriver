@@ -17,6 +17,7 @@ use std::time::Duration;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, SqliteConnection};
 
+use super::copies::{kind_of, CopyKind};
 use super::init::{
     applied_migrations, available_space, database_size, journals_present, kind_from_io,
     kind_from_sqlx, room_for_copy, DbFailureKind, SAFETY_COPY_HEADROOM,
@@ -331,7 +332,7 @@ fn remove_partial_copies(root: &Path) -> io::Result<()> {
         let entry = entry?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with(PREFIX) && name.ends_with(PARTIAL) {
+        if name.starts_with(PREFIX) && kind_of(&name) == Some(CopyKind::Unfinished) {
             fs::remove_dir_all(entry.path())?;
         }
     }

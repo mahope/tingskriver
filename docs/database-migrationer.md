@@ -72,7 +72,8 @@ hvor `<fra>` og `<til>` er den nyeste migration før og efter.
 - Kopien har også møder, der siden slettes i appen. Indstillinger > Generelt >
   Placering af data viser kopierne med dato og størrelse og en knap til at
   slette dem (`database/copies.rs`), også dem, der er taget, fordi databasen
-  ikke kunne åbnes. Findes der en kopi, siger spørgsmålet før sletning af et
+  ikke kunne åbnes. Kun mapper med præcis appens egne navne vises og kan
+  slettes. Findes der en kopi, siger spørgsmålet før sletning af et
   møde det.
 - API-nøgler, som ældre versioner gemte i databasen, bliver tømt i kopien, også
   i selve filen. Databasen beholder dem, til appen har flyttet dem til Windows
@@ -93,8 +94,6 @@ hvor `<fra>` og `<til>` er den nyeste migration før og efter.
 4. Kopiér `meeting_minutes.sqlite` fra mappen `before-upgrade-…` til
    datamappen, og start 0.5.2.
 
-Modelvalget i `providers.json` er ikke skiftet tilbage. 0.5.2 kan ikke bruge de
-nye OpenAI-modeller, og de gamle lukker 14/1-2027.
 Møder lavet efter opdateringen er ikke med. Optagelserne i Musik-mappen er
 urørte. 0.5.2 opdaterer sig selv igen, når der ligger en nyere stabil udgave på
 GitHub. Vil man blive på 0.5.2, skal miljøvariablen `TINGSKRIVER_UPDATE_FEED`
