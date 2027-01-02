@@ -80,6 +80,7 @@ catalogue! {
     MEETING_RECOVERY = "En optagelse blev afbrudt. Gendan den gemte lyd her.";
     MEETING_DELETE_CONFIRM = "Vil du slette mødet og dets tekst? Dette kan ikke fortrydes. Lydfilerne beholdes på disken.";
     MEETING_DELETE_CONFIRM_COPY = "Vil du slette mødet og dets tekst? Dette kan ikke fortrydes. Er mødet fra den {value} eller før, kan det også ligge i en kopi af databasen. Kopien sletter du under Indstillinger. Lydfilerne beholdes på disken.";
+    MEETING_DELETE_CONFIRM_COPIES_UNREADABLE = "Vil du slette mødet og dets tekst? Dette kan ikke fortrydes. Mødet kan også ligge i en kopi af databasen, men mappen med kopier kunne ikke læses. Lydfilerne beholdes på disken.";
     MEETING_SCAN_FAILED = "Efterladte optagelser kunne ikke undersøges. Prøv at opdatere listen. Dine lydfiler er ikke ændret.";
     MEETING_LOAD_FAILED = "Møder eller efterladte optagelser kunne ikke indlæses. Prøv at opdatere listen.";
     // The sidebar, copied from the Tauri app (frontend/src/components/Sidebar/index.tsx).
@@ -161,15 +162,15 @@ catalogue! {
     COPIES_HELP = "Tingskriver tager en kopi, før en opdatering ændrer databasen, så du kan gå tilbage til den forrige version. Kopierne har også de møder, du siden har slettet.";
     COPY_BEFORE_UPGRADE = "Fra før en opdatering";
     COPY_FAILED_OPEN = "Taget, da databasen ikke kunne åbnes";
-    COPY_UNFINISHED = "Ufærdig kopi, som ikke kan bruges";
+    COPY_UNFINISHED = "Ufærdig kopi, som måske ikke er hel";
     COPY_DETAILS = "{date}. Fylder {size}.";
     COPY_DETAILS_UNREADABLE = "{value}. Kan ikke læses.";
     COPIES_UNREADABLE = "Mappen med kopier af databasen kunne ikke læses. Der kan ligge kopier med dine møder i datamappen.";
     COPY_DELETE = "Slet kopien";
     COPY_DELETE_LABEL = "Slet kopien fra {value}";
-    COPY_DELETE_CONFIRM = "Vil du slette kopien fra {value}? Dine møder i Tingskriver bliver ikke slettet, men du kan ikke længere bruge kopien til at gå tilbage til en tidligere version.";
+    COPY_DELETE_CONFIRM = "Vil du slette kopien fra {value}? Dine møder i Tingskriver bliver ikke slettet, men du kan ikke længere bruge kopien til at gå tilbage til en tidligere version. Mangler du møder, så behold kopien, for de kan ligge i den.";
     COPY_DELETE_CONFIRM_FAILED = "Vil du slette kopien fra {value}? Den blev taget, da databasen ikke kunne åbnes. Dine møder i Tingskriver bliver ikke slettet. Mangler du møder fra dengang, så behold kopien, for de kan ligge i den.";
-    COPY_DELETE_CONFIRM_UNFINISHED = "Vil du slette den ufærdige kopi fra {value}? Den kan ikke bruges, og dine møder i Tingskriver bliver ikke slettet.";
+    COPY_DELETE_CONFIRM_UNFINISHED = "Vil du slette den ufærdige kopi fra {value}? Den er måske ikke hel. Dine møder i Tingskriver bliver ikke slettet. Mangler du møder, så behold kopien, for de kan ligge i den.";
     COPY_DELETED = "Kopien er slettet.";
     COPY_DELETE_FAILED = "Kopien kunne ikke slettes. Prøv igen.";
     STORAGE_FOOTER = "Databasen og modellerne ligger sammen i programmets datamappe, så alt er samlet ét sted.";
