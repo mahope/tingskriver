@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Synthetic user data for the upgrade test (installer/upgrade-test.ps1).
 
-    upgrade_data.py seed  --data <dir> --recordings <dir> --migrations <dir> --snapshot <file>
+    upgrade_data.py seed  --data <dir> --recordings <dir> --migrations <dir> --store <file> --snapshot <file>
     upgrade_data.py check --data <dir> --recordings <dir> --snapshot <file> [--migrations <dir>]
 
 `seed` makes the database an older version would have left behind, from that
-version's own migrations, fills it, writes two recordings and remembers every
-row and file. `check` requires all of it to be there unchanged. The one change
-allowed is the OpenAI model that the newer version replaces. With
+version's own migrations, fills it, and writes two recordings, the dictation
+database (its tables come from that version's dictation/store.rs), the global
+shortcuts and the AI providers. It remembers every row, file and setting, and
+`check` requires all of it to be there unchanged. New columns and settings are
+fine. The only changes allowed are the OpenAI models that the newer version
+replaces. With
 `--migrations` the database must have exactly those migrations applied.
 Standard library only, and only invented data.
 """
@@ -15,11 +18,39 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 
 DATABASE = "meeting_minutes.sqlite"
 OLD_MODEL = "gpt-4o-2024-11-20"
 NEW_MODEL = "gpt-6-luna"
+DICTATION = "dictation.sqlite"
+DICTATION_TABLES = ["dictation_settings", "dictation_dictionary", "dictation_snippets", "dictation_history"]
+# What the newer version may replace in providers.json, and by what.
+REPLACED = {"gpt-4o-mini": NEW_MODEL, "whisper-1": "gpt-transcribe"}
+SETTINGS = {
+    "shortcuts.json": {"shortcuts": {
+        "newRecording": "Ctrl+Alt+F9", "ask": "Ctrl+Alt+F10", "openWindow": "Ctrl+Alt+F11"}},
+    "providers.json": {
+        "version": 1,
+        "providers": [
+            {"id": "openai", "name": "OpenAI", "kind": "open-ai", "baseUrl": "https://api.openai.com/v1",
+             "transcriptionModel": "whisper-1", "chatModel": "gpt-4o-mini", "diarization": False},
+            {"id": "egen", "name": "Min egen server", "kind": "open-ai-compatible",
+             "baseUrl": "https://ai.example.com/v1", "transcriptionModel": None, "chatModel": "gpt-4o-mini",
+             "diarization": False, "chatOptions": {"maxTokens": 900, "temperature": 0.5, "topP": None}},
+            {"id": "local", "name": "Indbygget lokal model", "kind": "local", "baseUrl": "",
+             "transcriptionModel": "parakeet-tdt-0.6b-v3-int8", "chatModel": None, "diarization": False},
+        ],
+        "functions": {
+            "transcription": [{"provider": "openai", "timeoutMs": 120000}, {"provider": "local"}],
+            "dictation": [{"provider": "local"}],
+            "summary": [{"provider": "egen"}, {"provider": "openai", "model": "gpt-4o-mini"}],
+            "assistant": [{"provider": "openai"}],
+            "dictation-polish": [],
+        },
+    },
+}
 TIME = "2026-11-06T10:00:00+00:00"
 
 
@@ -39,6 +70,66 @@ def rows(db, tables):
 def files(folder):
     return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(Path(folder).rglob("*")) if p.is_file()}
+
+
+def lost(before, after, where, replaced):
+    """What is in `before` and not in `after`. `after` may have more keys."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        return [p for key, value in before.items()
+                for p in (lost(value, after[key], f"{where}.{key}", replaced) if key in after
+                          else [] if value is None else [f"{where}.{key} is gone"])]
+    if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        return [p for n, pair in enumerate(zip(before, after)) for p in lost(*pair, f"{where}[{n}]", replaced)]
+    if before == after or (where in replaced and after == replaced[where]):
+        return []
+    return [f"{where}: {before!r} became {after!r}"]
+
+
+def replaceable(data):
+    """The choices of a retired OpenAI model in providers.json. The same name
+    at another provider is the user's own."""
+    found = {}
+    for n, provider in enumerate(data["providers"]):
+        if provider["id"] == "openai":
+            for key in ("transcriptionModel", "chatModel"):
+                found[f"providers.json.providers[{n}].{key}"] = REPLACED[provider[key]]
+    for function, chain in data["functions"].items():
+        for n, link in enumerate(chain):
+            if link["provider"] == "openai" and "model" in link:
+                found[f"providers.json.functions.{function}[{n}].model"] = REPLACED[link["model"]]
+    return found
+
+
+def seed_dictation(path, store):
+    schema = re.search(r'const SCHEMA: &str = r#"(.*?)"#;', Path(store).read_text(encoding="utf-8"), re.S)
+    assert schema, f"No dictation tables in {store}"
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode = WAL")
+    db.executescript(schema[1])
+    settings = {"enabled": True, "shortcut": "Ctrl+Alt+F12", "engine": "local", "language": "da",
+                "historyEnabled": True, "keepAudio": False, "soundVolume": 35, "formatNumbers": False,
+                "appStyles": [{"process": "notepad.exe", "style": "raw"}]}
+    insert(db, "dictation_settings", key="settings", value=json.dumps(settings))
+    for word, aliases in (("Mahoje", "ma høje, mahøje"), ("Ærøskøbing", "")):
+        insert(db, "dictation_dictionary", word=word, aliases=aliases, created_at=1_793_000_000_000)
+    insert(db, "dictation_snippets", phrase="min adresse", text="Opdigtet Allé 1\n9999 Ingensteder",
+           created_at=1_793_000_000_000)
+    for number in range(4):
+        insert(db, "dictation_history", created_at=1_793_000_000_000 + number, style="normal", engine="local",
+               text=f"Opdigtet diktering {number}: køb blåbær.", app="notepad.exe", latency_ms=420, audio_ms=3000)
+    db.commit()
+    db.close()
+
+
+def read_dictation(data):
+    db = sqlite3.connect(data / DICTATION)
+    assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "The dictation database is damaged"
+    found = rows(db, DICTATION_TABLES)
+    db.close()
+    for row in found["dictation_settings"]:
+        if row["key"] == "settings":
+            row["value"] = json.loads(row["value"])
+    return found
 
 
 def insert(db, table, **values):
@@ -99,6 +190,10 @@ def seed(args):
               "meeting_note_blocks", "settings", "transcript_settings"]
     snapshot = {"rows": rows(db, tables), "files": files(recordings)}
     db.close()
+    seed_dictation(data / DICTATION, args.store)
+    snapshot["dictation"] = read_dictation(data)
+    for name, content in SETTINGS.items():
+        (data / name).write_text(json.dumps(content, indent=2), encoding="utf-8")
     Path(args.snapshot).write_text(json.dumps(snapshot), encoding="utf-8")
     print(f"Seeded {len(snapshot['rows']['meetings'])} meetings and {len(snapshot['files'])} files")
 
@@ -124,6 +219,10 @@ def check(args):
                     allowed = (table, column, value, new[column]) == ("settings", "model", OLD_MODEL, NEW_MODEL)
                     if not allowed:
                         problems.append(f"{table}.{column}: {value!r} became {new[column]!r}")
+    problems += lost(snapshot["dictation"], read_dictation(Path(args.data)), "dictation", {})
+    for name, before in SETTINGS.items():
+        after = json.loads((Path(args.data) / name).read_text(encoding="utf-8"))
+        problems += lost(before, after, name, replaceable(before) if name == "providers.json" else {})
     if files(args.recordings) != snapshot["files"]:
         problems.append("The recordings are not the same files as before")
     if args.migrations and applied != versions(args.migrations):
@@ -132,7 +231,9 @@ def check(args):
     model = now["settings"][0]["model"]
     if args.model:
         assert model == args.model, f"The summary model is {model}, expected {args.model}"
-    print(f"All rows and recordings are unchanged; {len(applied)} migrations, summary model {model}")
+    columns = len(read_dictation(Path(args.data))["dictation_history"][0])
+    print(f"All rows, recordings, dictations, shortcuts and providers are unchanged; "
+          f"{len(applied)} migrations, {columns} dictation columns, summary model {model}")
 
 
 def main():
@@ -142,6 +243,7 @@ def main():
     parser.add_argument("--recordings", required=True)
     parser.add_argument("--snapshot", required=True)
     parser.add_argument("--migrations")
+    parser.add_argument("--store")
     parser.add_argument("--model")
     args = parser.parse_args()
     {"seed": seed, "check": check}[args.command](args)
