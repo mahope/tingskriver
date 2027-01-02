@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, prelude::*, relative, size, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity,
-    FontWeight, Global, Pixels, SharedString, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowOptions,
+    FontWeight, Global, Pixels, SharedString, Subscription, SystemNotification, Task,
+    TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 use gpui_component::{
     h_flex,
     input::{InputEvent, InputState, TextareaState},
+    notification::Notification,
     spinner::Spinner,
     v_flex, ActiveTheme, Root, WindowExt,
 };
@@ -190,7 +191,13 @@ struct Globals {
     /// answers that with a panic, which ends the app (#311).
     main_window: Option<AnyWindowHandle>,
     shell: Option<gpui::WeakEntity<Shell>>,
+    /// Messages that came while the window was closed, oldest first. They
+    /// are shown when it opens again.
+    waiting: Vec<Notification>,
 }
+
+/// A window that opens after a long time in the tray shows the latest ones.
+const MAX_WAITING: usize = 5;
 
 impl Global for Globals {}
 
@@ -201,6 +208,7 @@ pub fn init(model: Entity<AppModel>, cx: &mut App) {
         model,
         main_window: None,
         shell: None,
+        waiting: Vec::new(),
     });
 }
 
@@ -227,7 +235,7 @@ pub(crate) fn settings_general_shown(cx: &App) -> bool {
         })
 }
 
-fn model(cx: &App) -> Entity<AppModel> {
+pub(crate) fn model(cx: &App) -> Entity<AppModel> {
     cx.global::<Globals>().model.clone()
 }
 
@@ -435,16 +443,11 @@ pub fn show_about(cx: &mut App) {
 
 /// "Opdatering klar" for an update the background updater downloaded.
 pub(crate) fn show_update_ready(version: String, cx: &mut App) {
-    let Some(handle) = cx.global::<Globals>().main_window else {
-        return;
-    };
     let current = model(cx).read(cx).display_version;
-    let _ = handle.update(cx, |_, window, cx| {
-        window.push_notification(
-            crate::about_dialog::ready_notification(version, current),
-            cx,
-        );
-    });
+    notify_main_window(
+        crate::about_dialog::ready_notification(version, current),
+        cx,
+    );
 }
 
 /// Show the main window, opening it if needed.
@@ -457,7 +460,11 @@ pub fn show_main_window(cx: &mut App) {
     }
     match open_main_window(cx) {
         Ok(handle) => {
-            cx.global_mut::<Globals>().main_window = Some(handle);
+            let globals = cx.global_mut::<Globals>();
+            globals.main_window = Some(handle);
+            for notification in std::mem::take(&mut globals.waiting) {
+                notify_main_window(notification, cx);
+            }
             cx.activate(true);
         }
         Err(error) => {
@@ -467,16 +474,69 @@ pub fn show_main_window(cx: &mut App) {
     }
 }
 
-/// A notification in the main window, if it is open.
-pub(crate) fn notify_main_window(
-    notification: gpui_component::notification::Notification,
+/// A notification in the main window. If the window is closed (the app runs
+/// in the tray), it is shown when the window opens again.
+pub(crate) fn notify_main_window(notification: Notification, cx: &mut App) {
+    notify(notification, true, None, cx);
+}
+
+/// As [`notify_main_window`], and the operating system shows `outside` at
+/// once when the window is closed.
+pub(crate) fn notify_main_window_and_system(
+    notification: Notification,
+    outside: SystemNotification,
     cx: &mut App,
 ) {
-    if let Some(handle) = cx.global::<Globals>().main_window {
-        let _ = handle.update(cx, |_, window, cx| {
-            window.push_notification(notification, cx)
-        });
-    }
+    notify(notification, true, Some(outside), cx);
+}
+
+/// A notification about what happens right now, which would be wrong in a
+/// window that opens later: only the operating system shows `outside` when
+/// the window is closed.
+pub(crate) fn notify_now(
+    notification: Notification,
+    outside: Option<SystemNotification>,
+    cx: &mut App,
+) {
+    notify(notification, false, outside, cx);
+}
+
+fn notify(
+    notification: Notification,
+    keep: bool,
+    outside: Option<SystemNotification>,
+    cx: &mut App,
+) {
+    // Deferred: during a click in the main window, the window cannot be
+    // updated from outside it, and the notification would be lost.
+    cx.defer(move |cx| {
+        let mut notification = Some(notification);
+        if let Some(handle) = cx.global::<Globals>().main_window {
+            let _ = handle.update(cx, |_, window, cx| {
+                if let Some(notification) = notification.take() {
+                    window.push_notification(notification, cx);
+                }
+            });
+        }
+        let Some(notification) = notification else {
+            return;
+        };
+        // Never the text: it can name a meeting.
+        log::info!(
+            "A message came while the main window was closed (waits for the window: {keep}, shown by the system: {})",
+            outside.is_some()
+        );
+        if keep {
+            let waiting = &mut cx.global_mut::<Globals>().waiting;
+            if waiting.len() == MAX_WAITING {
+                waiting.remove(0);
+            }
+            waiting.push(notification);
+        }
+        if let Some(outside) = outside {
+            cx.show_system_notification(outside);
+        }
+    });
 }
 
 /// Make a test window the main window, so the functions that find it can be
@@ -488,15 +548,21 @@ pub fn fixture_main_window(shell: &Entity<Shell>, window: AnyWindowHandle, cx: &
         model,
         main_window: Some(window),
         shell: Some(shell.downgrade()),
+        waiting: Vec::new(),
     });
+}
+
+/// A notification as the pages send it.
+#[cfg(feature = "screenshot-tests")]
+pub fn fixture_notify(cx: &mut App) {
+    notify_main_window(Notification::info("Opdigtet besked"), cx);
 }
 
 /// Everything that reaches the main window from outside it: a notification,
 /// a tray click, "Om Tingskriver" and closing a dialog.
 #[cfg(feature = "screenshot-tests")]
 pub fn fixture_reach_main_window(cx: &mut App) {
-    let note = |text: &'static str| gpui_component::notification::Notification::info(text);
-    notify_main_window(note("Opdigtet besked"), cx);
+    fixture_notify(cx);
     show_update_ready("0.0.1".to_string(), cx);
     show_main_window(cx);
     show_mcp_action("start_recording".to_string(), cx);

@@ -6,11 +6,13 @@ use gpui::{prelude::*, px, size, KeyDownEvent, KeyUpEvent, Keystroke, PlatformIn
 use gpui_component::{Root, ThemeMode, WindowExt};
 use std::{path::PathBuf, sync::Arc};
 use tingskriver_app::{
-    assets,
+    assets, recording,
     startup::DbState,
     theme,
     ui::{self, FixtureVariant, Page, Shell},
 };
+use tingskriver_core::strings::settings_tabs as strings;
+use tingskriver_host::recorder::{Phase, RecorderState};
 
 type ContextType = gpui::HeadlessAppContext;
 
@@ -114,6 +116,91 @@ fn the_main_window_can_be_reached_from_outside(runtime: &tokio::runtime::Runtime
     Ok(())
 }
 
+/// Nothing may be lost while the app runs in the tray: messages wait for the
+/// window, and the system shows what cannot wait (#337). A message sent from
+/// a click in the window is shown too (#338).
+fn messages_reach_a_closed_window(runtime: &tokio::runtime::Runtime) -> Result<()> {
+    let mut cx = gpui::TestAppContext::build_with_text_system(
+        gpui::TestDispatcher::new(0),
+        None,
+        gpui_platform::current_platform(true).text_system(),
+    );
+    cx.update(|cx| {
+        cx.set_quit_mode(gpui::QuitMode::Explicit);
+        // Without an identity the platform shows no system notifications.
+        cx.set_app_identity("dk.mahoje.tingskriver", "Tingskriver");
+        gpui_component::init(cx);
+        assets::register_fonts(cx);
+        theme::apply(ThemeMode::Light, cx);
+    });
+    let (states, receiver) = tokio::sync::watch::channel(RecorderState::default());
+    let window = cx.update(|cx| {
+        cx.open_window(Default::default(), |window, cx| {
+            let view = Shell::fixture(
+                Page::Home,
+                DbState::NotCreated,
+                FixtureVariant::Plain,
+                runtime.handle().clone(),
+                window,
+                cx,
+            );
+            let root = cx.new(|cx| Root::new(view.clone(), window, cx));
+            ui::fixture_main_window(&view, window.window_handle(), cx);
+            root
+        })
+    })?;
+    cx.update(|cx| recording::fixture_announce_start_and_stop(receiver, cx));
+    cx.run_until_parked();
+
+    // As in a click: the window is in use while the message is sent.
+    cx.update_window(window.into(), |_, _, cx| ui::fixture_notify(cx))?;
+    cx.run_until_parked();
+    let shown = cx.update_window(window.into(), |_, window, cx| {
+        window.notifications(cx).len()
+    })?;
+    if shown != 1 {
+        bail!("The window shows {shown} of 1 message sent from a click");
+    }
+
+    cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+    cx.run_until_parked();
+    for (phase, text) in [
+        (Phase::Recording, strings::NOTIFY_STARTED),
+        (Phase::Stopping, strings::NOTIFY_STOPPED),
+    ] {
+        states.send_modify(|state| state.phase = phase);
+        cx.run_until_parked();
+        let shown = cx.shown_system_notifications();
+        let last = shown.last().map(|shown| shown.body.as_ref());
+        if last != Some(text) {
+            bail!("With the window closed, {phase:?} did not give {text:?} but {last:?}");
+        }
+    }
+    let details = "Opdigtet fejl i Opdigtet møde";
+    cx.update(|cx| recording::fixture_recorder_error(details, cx));
+    cx.run_until_parked();
+    let shown = cx.shown_system_notifications();
+    if shown.last().map(|shown| shown.body.as_ref()) != Some(strings::NOTIFY_PROBLEM) {
+        bail!("With the window closed, an error from the recorder was not shown");
+    }
+    if format!("{shown:?}").contains("Opdigtet") {
+        bail!("The details of the error left the window");
+    }
+
+    // The error waits for the window; the start and the stop are over.
+    cx.update(ui::show_main_window);
+    cx.run_until_parked();
+    let window = *cx.windows().last().context("The window did not open")?;
+    let shown = cx.update_window(window, |_, window, cx| window.notifications(cx).len())?;
+    if shown != 1 {
+        bail!("The reopened window shows {shown} of 1 waiting message");
+    }
+    cx.update_window(window, |_, window, _| window.remove_window())?;
+    cx.run_until_parked();
+    cx.quit();
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let update = args == ["--update"];
@@ -136,6 +223,7 @@ pub fn run() -> Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     about_sections_open_with_enter(&runtime)?;
     the_main_window_can_be_reached_from_outside(&runtime)?;
+    messages_reach_a_closed_window(&runtime)?;
     let mut failures = Vec::new();
     let mut light_images = std::collections::HashMap::new();
     // Page::ALL is also the navigation source, so new pages cannot silently

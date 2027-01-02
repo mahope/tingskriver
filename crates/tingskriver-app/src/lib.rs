@@ -230,6 +230,9 @@ pub fn run() {
                 })
                 .detach();
             }
+            if let Some(recorder) = &recorder {
+                recording::announce_start_and_stop(recorder, cx);
+            }
             if let Some(delivery) = delivery {
                 pages::settings_delivery::start(model.clone(), delivery, cx);
             }
