@@ -20,7 +20,15 @@
   Antal seneste dikteringer der indgår i p50/p95. Standard 50.
 
 .PARAMETER ExeSti
-  Sti til appen. Standard %LOCALAPPDATA%\Tingskriver\tingskriver.exe.
+  Sti til appen. Standard er den nye app (GPUI),
+  %LOCALAPPDATA%\TingskriverApp\current\tingskriver-app.exe. Den gamle app (Tauri) måles
+  med -ExeSti "$env:LOCALAPPDATA\Tingskriver\tingskriver.exe". Filnavnet bestemmer også,
+  hvilken proces og hvilken logfil der læses.
+
+.PARAMETER DataMappe
+  Kør appen på en anden datamappe (TINGSKRIVER_DATA_DIR) og læs dikteringerne dér, så dine
+  egne data ikke røres. Loggen læses så ikke, for den er fælles for alle datamapper.
+  Kun den nye app.
 
 .PARAMETER TomgangSekunder
   Ventetid fra første synlige vindue til hukommelsesmåling. Standard 60.
@@ -43,7 +51,8 @@ param(
     [int]$Repetitioner = 5,
     [int]$EfterMinutter = 0,
     [int]$Dikteringer = 50,
-    [string]$ExeSti = (Join-Path $env:LOCALAPPDATA 'Tingskriver\tingskriver.exe'),
+    [string]$ExeSti = (Join-Path $env:LOCALAPPDATA 'TingskriverApp\current\tingskriver-app.exe'),
+    [string]$DataMappe,
     [int]$TomgangSekunder = 60,
     [switch]$KunDiktering,
     [switch]$KunKoldstart,
@@ -55,7 +64,15 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $AppId = 'dk.mahoje.tingskriver'
-$ProcessNavn = 'tingskriver'
+# Den gamle app hedder tingskriver.exe, den nye tingskriver-app.exe; loggen hedder det samme.
+$ProcessNavn = [IO.Path]::GetFileNameWithoutExtension($ExeSti)
+if ($DataMappe) {
+    if (-not (Test-Path -LiteralPath $DataMappe -PathType Container)) { throw "Datamappen findes ikke: $DataMappe" }
+    if ($ProcessNavn -ne 'tingskriver-app') { throw '-DataMappe virker kun med den nye app (tingskriver-app.exe).' }
+    $DataMappe = (Resolve-Path -LiteralPath $DataMappe).ProviderPath
+    # Gælder kun denne proces og dem, den starter.
+    $env:TINGSKRIVER_DATA_DIR = $DataMappe
+}
 $VinduTimeoutMs = 60000
 $LukTimeoutSek = 10
 
@@ -133,7 +150,7 @@ function Assert-NoRecordingInProgress {
 function Assert-AppNotRunning {
     $running = Get-AppProcesses
     if ($running.Count -gt 0) {
-        Write-Warning 'tingskriver.exe kører allerede. Scriptet rører ikke en kørende app (der kan være en optagelse i gang).'
+        Write-Warning "$ProcessNavn.exe kører allerede. Scriptet rører ikke en kørende app (der kan være en optagelse i gang)."
         Write-Warning 'Luk appen selv (også fra tray) og kør igen.'
         exit 3
     }
@@ -251,8 +268,9 @@ function Measure-Idle([int]$WaitSeconds) {
 # ---------------------------------------------------------------- dikteringstid
 
 function Get-LogLatencies([int]$Max) {
+    if ($DataMappe) { return @() }
     $dir = Join-Path $env:LOCALAPPDATA "$AppId\logs"
-    $files = @('tingskriver.log.2', 'tingskriver.log.1', 'tingskriver.log') |
+    $files = @("$ProcessNavn.log.2", "$ProcessNavn.log.1", "$ProcessNavn.log") |
         ForEach-Object { Join-Path $dir $_ } | Where-Object { Test-Path -LiteralPath $_ }
     $re = [regex]'Dictation: (\d+) ms from release to text \(engine (\w+), (\d+) ms audio, \d+ chars, app .*, method (\w+)\)\s*$'
     $rows = New-Object System.Collections.Generic.List[object]
@@ -280,8 +298,9 @@ function Get-LogLatencies([int]$Max) {
 function Invoke-DictationQuery([string]$Query) {
     $dbName = 'dictation.sqlite'
     $db = $null
-    foreach ($base in @($env:APPDATA, $env:LOCALAPPDATA)) {
-        $cand = Join-Path (Join-Path $base $AppId) $dbName
+    $mapper = if ($DataMappe) { @($DataMappe) } else { @($env:APPDATA, $env:LOCALAPPDATA | ForEach-Object { Join-Path $_ $AppId }) }
+    foreach ($mappe in $mapper) {
+        $cand = Join-Path $mappe $dbName
         if (Test-Path -LiteralPath $cand) { $db = $cand; break }
     }
     if (-not $db) { return @{ Status = "$dbName findes ikke"; Lines = @() } }
@@ -397,14 +416,14 @@ function Get-MachineInfo {
 if ($Repetitioner -lt 1) { throw 'Repetitioner skal være mindst 1.' }
 
 if ($KunHukommelse) {
-    if ((Get-AppProcesses).Count -eq 0) { Write-Warning 'tingskriver.exe kører ikke.'; exit 5 }
+    if ((Get-AppProcesses).Count -eq 0) { Write-Warning "$ProcessNavn.exe kører ikke."; exit 5 }
     $m = Measure-Idle 10
     Write-Output ''
     Write-Output '| Måling | Værdi | Enhed |'
     Write-Output '|---|---|---|'
     Write-Output ("| Working set, i alt | {0} | MB |" -f (Format-Num $m.TotalWS))
     Write-Output ("| Private bytes, i alt | {0} | MB |" -f (Format-Num $m.TotalPB))
-    Write-Output ("| - tingskriver.exe, working set | {0} | MB |" -f (Format-Num $m.AppWS))
+    Write-Output ("| - {1}.exe, working set | {0} | MB |" -f (Format-Num $m.AppWS), $ProcessNavn)
     Write-Output ("| - msedgewebview2.exe, working set ({1} processer) | {0} | MB |" -f (Format-Num $m.WebViewWS), $m.WebViewCount)
     Write-Output ("| - øvrige underprocesser, working set ({1} processer) | {0} | MB |" -f (Format-Num $m.AndreWS), $m.AndreCount)
     Write-Output ("| CPU (10 s) | {0} | % |" -f (Format-Num $m.CpuPct 2))
@@ -515,8 +534,8 @@ if (-not $KunDiktering) {
     $i0 = $result.Idle
     Add-Row "Tomgang efter $TomgangSekunder s: working set, i alt" (Med $i0 'TotalWS') 'MB' 'app + alle underprocesser' 'tomgang_ws_total_mb'
     Add-Row "Tomgang efter $TomgangSekunder s: private bytes, i alt" (Med $i0 'TotalPB') 'MB' 'app + alle underprocesser' 'tomgang_pb_total_mb'
-    Add-Row '- tingskriver.exe: working set' (Med $i0 'AppWS') 'MB' '' 'tomgang_ws_app_mb'
-    Add-Row '- tingskriver.exe: private bytes' (Med $i0 'AppPB') 'MB' '' 'tomgang_pb_app_mb'
+    Add-Row "- $ProcessNavn.exe: working set" (Med $i0 'AppWS') 'MB' '' 'tomgang_ws_app_mb'
+    Add-Row "- $ProcessNavn.exe: private bytes" (Med $i0 'AppPB') 'MB' '' 'tomgang_pb_app_mb'
     Add-Row '- msedgewebview2.exe: working set' (Med $i0 'WebViewWS') 'MB' "antal processer (median): $(Format-Num (Med $i0 'WebViewCount'))" 'tomgang_ws_webview_mb'
     Add-Row '- msedgewebview2.exe: private bytes' (Med $i0 'WebViewPB') 'MB' '' 'tomgang_pb_webview_mb'
     Add-Row '- øvrige underprocesser: working set' (Med $i0 'AndreWS') 'MB' "llama-helper, ffmpeg m.fl.; antal (median): $(Format-Num (Med $i0 'AndreCount'))" 'tomgang_ws_andre_mb'
