@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, relative, size, AnyElement, App, Bounds, Context, Entity, FontWeight, Global,
-    Pixels, SharedString, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowOptions,
+    div, prelude::*, relative, size, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity,
+    FontWeight, Global, Pixels, SharedString, Subscription, Task, TitlebarOptions, Window,
+    WindowBounds, WindowOptions,
 };
 use gpui_component::{
     h_flex,
@@ -185,7 +185,10 @@ impl AppModel {
 
 struct Globals {
     model: Entity<AppModel>,
-    main_window: Option<WindowHandle<Root>>,
+    /// Not a `WindowHandle<Root>`: updating that one borrows the root, and
+    /// notifications, dialogs and Windows messages read the root. GPUI
+    /// answers that with a panic, which ends the app (#311).
+    main_window: Option<AnyWindowHandle>,
     shell: Option<gpui::WeakEntity<Shell>>,
 }
 
@@ -476,6 +479,31 @@ pub(crate) fn notify_main_window(
     }
 }
 
+/// Make a test window the main window, so the functions that find it can be
+/// tried.
+#[cfg(feature = "screenshot-tests")]
+pub fn fixture_main_window(shell: &Entity<Shell>, window: AnyWindowHandle, cx: &mut App) {
+    let model = shell.read(cx).model.clone();
+    cx.set_global(Globals {
+        model,
+        main_window: Some(window),
+        shell: Some(shell.downgrade()),
+    });
+}
+
+/// Everything that reaches the main window from outside it: a notification,
+/// a tray click, "Om Tingskriver" and closing a dialog.
+#[cfg(feature = "screenshot-tests")]
+pub fn fixture_reach_main_window(cx: &mut App) {
+    let note = |text: &'static str| gpui_component::notification::Notification::info(text);
+    notify_main_window(note("Opdigtet besked"), cx);
+    show_update_ready("0.0.1".to_string(), cx);
+    show_main_window(cx);
+    show_mcp_action("start_recording".to_string(), cx);
+    show_about(cx);
+    close_main_dialog(cx);
+}
+
 /// Close the dialog of the main window, if one is open (the import dialog
 /// when core says the import is done).
 pub(crate) fn close_main_dialog(cx: &mut App) {
@@ -536,7 +564,7 @@ pub fn show_mcp_action(action: String, cx: &mut App) {
     }
 }
 
-fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Root>> {
+fn open_main_window(cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     let state_path = model(cx)
         .read(cx)
         .app_data_dir
@@ -552,7 +580,7 @@ fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Root>> {
         )
     });
 
-    cx.open_window(
+    let window = cx.open_window(
         WindowOptions {
             window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {
@@ -580,7 +608,8 @@ fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Root>> {
             });
             cx.new(|cx| Root::new(shell, window, cx))
         },
-    )
+    )?;
+    Ok(window.into())
 }
 
 /// What the content area shows next to the sidebar. Meetings are not a
