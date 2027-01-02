@@ -33,7 +33,7 @@ pub mod watch;
 #[cfg(windows)]
 mod win;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tingskriver_core::dictation;
@@ -87,19 +87,13 @@ pub struct Host {
     thread: Option<Arc<win::HostThread>>,
 }
 
-/// The recordings are in one folder, whatever the data folder is. Only the
-/// app on its `own` data folder may finish them: a test on another folder
-/// (`TINGSKRIVER_DATA_DIR`) would change the user's meetings and spend their
-/// attempts.
-fn finishes_recordings(app_data_dir: &Path, own: Option<PathBuf>) -> bool {
-    own.is_some_and(|own| own == app_data_dir)
-}
-
 impl Host {
     /// Start the host. `runtime` is the core runtime (already registered
     /// with `tingskriver_core::runtime::set_handle`).
     pub fn start(app_data_dir: PathBuf, runtime: Handle) -> (Host, UnboundedReceiver<Request>) {
-        if finishes_recordings(&app_data_dir, tingskriver_core::paths::app_data_dir()) {
+        // A test on another folder would change the user's meetings and spend
+        // their attempts.
+        if tingskriver_core::paths::is_own_data_dir(&app_data_dir) {
             runtime.spawn(tingskriver_core::audio::finalize::finalize_pending_at_startup());
         } else {
             log::info!("Another data folder: unfinished recordings are left alone");

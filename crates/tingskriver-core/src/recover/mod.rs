@@ -110,6 +110,17 @@ fn scan_entries(
     Ok(found)
 }
 
+/// The interrupted recordings an app on `data_dir` may offer to restore or
+/// delete: none when that is not the app's own data folder, since they are the
+/// user's real ones. Blocking.
+pub fn scan_for(data_dir: Option<&Path>, root: &Path) -> anyhow::Result<Vec<Recording>> {
+    if data_dir.is_some_and(crate::paths::is_own_data_dir) {
+        scan(root)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
 pub fn scan_at_startup(root: &Path) {
     match scan(root) {
         Ok(found) => *STARTUP.lock().unwrap_or_else(|e| e.into_inner()) = found,

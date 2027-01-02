@@ -47,6 +47,16 @@ fn scan_finds_audio_without_ui_state_and_ignores_empty_and_finished() {
     );
 }
 
+#[test]
+fn another_data_folder_offers_no_recordings() {
+    let root = tempfile::tempdir().unwrap();
+    fixture(root.path(), "complete", false);
+    let own = crate::paths::app_data_dir().unwrap();
+    assert_eq!(scan_for(Some(&own), root.path()).unwrap().len(), 1);
+    assert!(scan_for(Some(root.path()), root.path()).unwrap().is_empty());
+    assert!(scan_for(None, root.path()).unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn restore_verifies_audio_and_registers_meeting_idempotently() {
     let Some(ffmpeg) = crate::audio::ffmpeg::find_ffmpeg_path() else {

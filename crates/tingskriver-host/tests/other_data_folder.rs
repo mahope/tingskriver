@@ -94,10 +94,11 @@ fn another_data_folder_leaves_unfinished_recordings_alone() {
     drop(host);
 
     // The same meeting is finished on the app's own folder, so the wait above
-    // was for something that does happen.
+    // was for something that does happen. The app writes meanwhile, so only
+    // look for what it leaves: a count of attempts, or no raw tracks.
     let _host = start(tingskriver_core::paths::app_data_dir().unwrap());
     let started = Instant::now();
-    while state(&recordings) == before {
+    while raw.exists() && !raw.join("finalize_attempts").exists() {
         assert!(
             started.elapsed() < Duration::from_secs(30),
             "{} was never finished",

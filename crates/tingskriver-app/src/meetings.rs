@@ -180,14 +180,16 @@ impl MeetingsView {
             _ => return,
         };
         let jobs = model.meeting_jobs.clone();
+        let data_dir = model.app_data_dir.clone();
         let epoch = self.recovery_epoch;
         let task = model.runtime.spawn(async move {
             let list = match db {
                 Some(db) => meeting_list::load_with_jobs(db.pool(), &jobs).await,
                 None => Ok(List::default()),
             };
-            let recordings = tokio::task::spawn_blocking(|| {
-                recover::scan(
+            let recordings = tokio::task::spawn_blocking(move || {
+                recover::scan_for(
+                    data_dir.as_deref(),
                     &tingskriver_core::audio::recording_preferences::get_default_recordings_folder(
                     ),
                 )
