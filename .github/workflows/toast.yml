@@ -90,11 +90,18 @@ jobs:
           if (-not $speaker) { throw 'The virtual speaker is not there' }
           "SYSTEM_DEVICE=$speaker" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "SYSTEM_PLAY=$speaker" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Data as the published 0.5.2 leaves it
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" refs/tags/app-v0.5.2:refs/tags/app-v0.5.2
+          mkdir ../src
+          git archive app-v0.5.2 crates/tingskriver-core/migrations crates/tingskriver-core/src/dictation/store.rs | tar -x -C ../src
       - name: Messages with the window closed
         shell: powershell
         env:
           MIC_DEVICE: CABLE Output (VB-Audio Virtual Cable)
-        run: ./tools/toast.ps1 -Exe "$PWD\target\release\tingskriver-app.exe" -OutputDir "$env:RUNNER_TEMP\out"
+        run: ./tools/toast.ps1 -Exe "$PWD\target\release\tingskriver-app.exe" -OutputDir "$env:RUNNER_TEMP\out" -Core ../src/crates/tingskriver-core
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with: {name: messages, path: '${{ runner.temp }}/out', retention-days: 7, if-no-files-found: warn}

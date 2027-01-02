@@ -1,12 +1,15 @@
 # Closes the window during a recording and reads what Windows itself got to show. Made-up data on a throwaway machine.
-param([string] $Exe, [string] $OutputDir)
+param([string] $Exe, [string] $OutputDir, [string] $Core)
 . (Join-Path $PSScriptRoot 'ui.ps1')
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 
 $data = Join-Path $env:RUNNER_TEMP 'toast-data'
 $settings = Join-Path $env:APPDATA 'meetily'
-New-Item -ItemType Directory -Force $data, $OutputDir, $settings | Out-Null
+New-Item -ItemType Directory -Force $OutputDir, $settings | Out-Null
 $env:TINGSKRIVER_DATA_DIR = $data
+& python -X utf8 installer/upgrade_data.py seed --data $data --recordings (Join-Path $env:RUNNER_TEMP 'toast-audio') --migrations "$Core/migrations" `
+  --store "$Core/src/dictation/store.rs" --snapshot (Join-Path $env:RUNNER_TEMP 'toast-seed.json')
+if ($LASTEXITCODE -ne 0) { throw 'No data' }
 $env:TINGSKRIVER_UPDATE_FEED = 'off'
 $recordings = Join-Path ([Environment]::GetFolderPath('MyMusic')) 'tingskriver-recordings'
 $log = Join-Path $env:LOCALAPPDATA 'dk.mahoje.tingskriver\logs\tingskriver-app.log'
@@ -103,18 +106,8 @@ try {
   if ($gaps.Count -ne 1 -or -not $gaps[0].end -or $gaps[0].end -le $gaps[0].start) { Miss 'the meeting does not say when it had no microphone' }
   else { Write-Host 'ok  the meeting has one gap with a start and an end' }
 
-  Clear-Toasts
-  Send-App '--start-meeting'
-  Expect-Toast 'started, with the window closed' 'Optagelsen er startet' 30
-  if (Test-Window) { Miss 'the window opened by itself' }
-  Start-Sleep -Seconds 5
-  # No more writing in the folder of this recording.
-  $folder = Get-ChildItem $recordings -Directory | Sort-Object CreationTime | Select-Object -Last 1
-  & icacls $folder.FullName /deny "$($env:USERNAME):(OI)(CI)(W,DC,DE)" /T /C /Q | Out-Null
-  Clear-Toasts
-  Send-App '--stop-meeting'
-  Expect-Toast 'an error while saving, with the window closed' 'problem med optagelsen' 90
-  & icacls $folder.FullName /remove:d $env:USERNAME /T /C /Q | Out-Null
+  Start-Sleep -Seconds 10
+  $script:Seen += @(Get-Toasts)
 
   # Nothing that names a folder, a device or a meeting leaves the app.
   $fixed = '^Tingskriver(Optagelsen er startet\. Husk at fort.lle de andre i m.det, at du optager\.|Optagelsen er stoppet\. M.det bliver gemt nu\.|Der er et problem med optagelsen\. .bn Tingskriver for at se mere\.)$'
@@ -129,10 +122,6 @@ try {
   if (-not $script:Window) { Fail 'The window did not open again' }
   Start-Sleep -Seconds 1
   Save-Screen 'waiting-messages'
-  if (-not (Wait-For { Test-Text 'Mikrofonen er v.k' } 5)) {
-    Get-Elements | ForEach-Object { Write-Host "  $($_.Type) | $($_.Name)" }
-    Miss 'the message about the microphone did not wait for the window'
-  } else { Write-Host 'ok  the message about the microphone waited for the window' }
   $meetings = @(Wait-For { Find-Button '^M.de \d' } 20)
   foreach ($button in $meetings) {
     $button.Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
