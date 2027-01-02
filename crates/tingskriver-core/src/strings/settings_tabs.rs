@@ -51,6 +51,9 @@ catalogue! {
     NOTIFY_APP = "Tingskriver";
     NOTIFY_STARTED = "Optagelsen er startet. Husk at fortælle de andre i mødet, at du optager.";
     NOTIFY_STOPPED = "Optagelsen er stoppet og gemt";
+    // GPUI: a Windows notification when the recorder reports an error while
+    // the window is closed. The details wait in the window.
+    NOTIFY_PROBLEM = "Der er et problem med optagelsen. Åbn Tingskriver for at se mere.";
     NOTIFICATIONS_SAVE_FAILED = "Indstillingen kunne ikke gemmes. Prøv igen.";
 
     // Transskription: TranscriptSettings.tsx:101-128.

@@ -81,10 +81,14 @@ pub fn recording_notifications_to_show(path: &Path) -> Result<bool, String> {
     if !recording_notifications_enabled(path)? {
         return Ok(false);
     }
-    let dnd = read(path)?
+    Ok(!do_not_disturb(path)?)
+}
+
+/// "Forstyr ikke" (`manual_dnd_mode`, set by the Tauri app).
+pub fn do_not_disturb(path: &Path) -> Result<bool, String> {
+    Ok(read(path)?
         .and_then(|s| s.get("manual_dnd_mode").and_then(Value::as_bool))
-        .unwrap_or(false);
-    Ok(!dnd)
+        .unwrap_or(false))
 }
 
 /// Switch the start and end notifications on or off together.
@@ -129,12 +133,14 @@ mod tests {
     fn do_not_disturb_silences_the_notifications() {
         let (_dir, path) = file();
         assert!(!recording_notifications_to_show(&path).unwrap());
+        assert!(!do_not_disturb(&path).unwrap());
         set_recording_notifications(&path, true).unwrap();
         assert!(recording_notifications_to_show(&path).unwrap());
         let mut saved: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         saved["manual_dnd_mode"] = json!(true);
         std::fs::write(&path, saved.to_string()).unwrap();
+        assert!(do_not_disturb(&path).unwrap());
         // The switch still reads as on; only the delivery is held back.
         assert!(recording_notifications_enabled(&path).unwrap());
         assert!(!recording_notifications_to_show(&path).unwrap());

@@ -21,8 +21,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, AnyElement, AnyWindowHandle, App, AsyncApp, Context, Entity, FontWeight,
-    SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, AnyWindowHandle, App, Context, Entity, FontWeight, SharedString,
+    Subscription, Window,
 };
 use gpui_component::{
     checkbox::Checkbox,
@@ -35,11 +35,13 @@ use gpui_kit_assets::IconName;
 use tingskriver_core::audio::recording_preferences::{self as stored, RecordingPreferences};
 use tingskriver_core::audio::{AudioDevice, DeviceType};
 use tingskriver_core::host::HostHandle;
+use tingskriver_core::notification_settings;
 use tingskriver_core::strings::{self, settings_tabs as text};
 
 use super::{subheading_regular, tinted_box};
 use crate::controls::{self, Variant};
 use crate::pages::settings::{alert, field_label, open_recordings_folder, switch_row, tab_column};
+use crate::recording::system_message;
 use crate::theme::{icon_size, layout, space, typography};
 use crate::ui::{heading, muted, palette, Level, Shell};
 
@@ -808,21 +810,11 @@ impl Shell {
     }
 }
 
-/// What the start and the end of a recording show, from the recorder's
-/// state change: the reminder to tell the participants (Optagelser) and the
-/// notifications about the start and the end (Generelt). Nothing happens
-/// when the recording state did not change between recording and not.
-pub(crate) fn recording_changed(
-    was_recording: bool,
-    is_recording: bool,
-    runtime: tokio::runtime::Handle,
-    host: HostHandle,
-    cx: &mut AsyncApp,
-) {
-    if was_recording == is_recording {
-        return;
-    }
-    let started = is_recording;
+/// What the start and the end of a recording show: the reminder to tell the
+/// participants (Optagelser) and the notifications about the start and the
+/// end (Generelt).
+pub(crate) fn recording_changed(started: bool, host: HostHandle, cx: &mut App) {
+    let runtime = crate::ui::model(cx).read(cx).runtime.clone();
     let reads = runtime.spawn_blocking({
         let host = host.clone();
         move || {
@@ -830,29 +822,35 @@ pub(crate) fn recording_changed(
                 log::warn!("The start reminder could not be read: {error}");
                 true
             });
-            let notify = tingskriver_core::notification_settings::settings_path()
+            let (notify, quiet) = notification_settings::settings_path()
                 .and_then(|path| {
-                    tingskriver_core::notification_settings::recording_notifications_to_show(&path)
+                    notification_settings::recording_notifications_to_show(&path)
+                        .and_then(|notify| {
+                            Ok((notify, notification_settings::do_not_disturb(&path)?))
+                        })
                         .map_err(|error| {
                             log::warn!("The notification settings could not be read: {error}")
                         })
                         .ok()
                 })
-                .unwrap_or(false);
-            (reminder, notify)
+                .unwrap_or((false, false));
+            (reminder, notify, quiet)
         }
     });
     cx.spawn(async move |cx| {
-        let Ok((reminder, notify)) = reads.await else {
+        let Ok((reminder, notify, quiet)) = reads.await else {
             return;
         };
         cx.update(|cx| {
             let shown = lifecycle_shown(started, reminder, notify);
             if shown.lifecycle {
-                crate::ui::notify_main_window(lifecycle_notification(started), cx);
+                show_lifecycle(started, cx);
             }
             if shown.reminder {
-                crate::ui::notify_main_window(reminder_notification(runtime, host), cx);
+                // The start notification already asks to tell the others.
+                let outside = (!shown.lifecycle && !quiet)
+                    .then(|| system_message(text::NOTIFY_STARTED, LIFECYCLE_TAG));
+                crate::ui::notify_now(reminder_notification(runtime, host), outside, cx);
             }
         });
     })
@@ -876,17 +874,26 @@ fn lifecycle_shown(started: bool, reminder_on: bool, notify: bool) -> LifecycleS
     }
 }
 
+/// "…er stoppet og gemt" replaces "Optagelsen er startet…" in the operating
+/// system's notification center.
+const LIFECYCLE_TAG: &str = "recording";
+
 /// "Optagelsen er startet…" or "…er stoppet og gemt" (Tauri's system
 /// notifications). It goes to the operating system's notification center
-/// and, so that it is never silently lost, to the window too.
-fn lifecycle_notification(started: bool) -> Notification {
-    Notification::info(if started {
+/// and, when the window is open, to the window too.
+pub(crate) fn show_lifecycle(started: bool, cx: &mut App) {
+    let message = if started {
         text::NOTIFY_STARTED
     } else {
         text::NOTIFY_STOPPED
-    })
-    .title(text::NOTIFY_APP)
-    .in_app_and_system()
+    };
+    crate::ui::notify_now(
+        Notification::info(message)
+            .title(text::NOTIFY_APP)
+            .in_app_and_system(),
+        Some(system_message(message, LIFECYCLE_TAG)),
+        cx,
+    );
 }
 
 /// The reminder shown when a recording starts (`recordingNotification.tsx`):

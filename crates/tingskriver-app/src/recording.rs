@@ -17,14 +17,15 @@
 
 use gpui::{
     div, prelude::*, relative, AnyElement, App, ClipboardItem, Context, FontWeight, Hsla,
-    SharedString,
+    SharedString, SystemNotification,
 };
 use gpui_component::{
     h_flex, notification::Notification, spinner::Spinner, v_flex, Disableable as _, Icon,
     IconName as ComponentIcon, Sizable as _, WindowExt as _,
 };
 use gpui_kit_assets::IconName;
-use tingskriver_core::strings;
+use tingskriver_core::strings::{self, settings_tabs as text};
+use tokio::sync::watch;
 
 use std::sync::Arc;
 
@@ -240,6 +241,69 @@ pub fn copy_text(lines: &[Line]) -> String {
         .join("\n")
 }
 
+/// A message in the operating system's notification center. A later one with
+/// the same tag replaces it.
+pub(crate) fn system_message(body: &'static str, tag: &'static str) -> SystemNotification {
+    SystemNotification {
+        tag: tag.into(),
+        title: text::NOTIFY_APP.into(),
+        body: body.into(),
+        actions: Vec::new(),
+    }
+}
+
+/// The start reminder and the start and stop notifications. They follow the
+/// recorder for as long as the app runs, also while the window is closed.
+pub(crate) fn announce_start_and_stop(recorder: &Recorder, cx: &mut App) {
+    let host = recorder.host();
+    follow_start_and_stop(recorder.subscribe(), cx, move |started, cx| {
+        crate::pages::settings_tabs::recording::recording_changed(started, host.clone(), cx);
+    });
+}
+
+/// Call `changed` with `true` when a recording starts and `false` when it
+/// stops.
+fn follow_start_and_stop(
+    mut states: watch::Receiver<RecorderState>,
+    cx: &mut App,
+    changed: impl Fn(bool, &mut App) + 'static,
+) {
+    let mut recording = states.borrow_and_update().phase.is_recording();
+    cx.spawn(async move |cx| {
+        while states.changed().await.is_ok() {
+            let now = states.borrow_and_update().phase.is_recording();
+            if now != recording {
+                recording = now;
+                cx.update(|cx| changed(now, cx));
+            }
+        }
+    })
+    .detach();
+}
+
+/// [`announce_start_and_stop`] with the switch on and made-up states.
+#[cfg(feature = "screenshot-tests")]
+pub fn fixture_announce_start_and_stop(states: watch::Receiver<RecorderState>, cx: &mut App) {
+    follow_start_and_stop(
+        states,
+        cx,
+        crate::pages::settings_tabs::recording::show_lifecycle,
+    );
+}
+
+/// An error from the recorder, with details that stay in the window.
+#[cfg(feature = "screenshot-tests")]
+pub fn fixture_recorder_error(details: &str, cx: &mut App) {
+    show_notice(
+        Notice::Error {
+            title: details.to_string(),
+            text: None,
+            sticky: false,
+        },
+        cx,
+    );
+}
+
 impl Shell {
     /// The recorder, when the host runs (not in screenshot fixtures).
     pub(crate) fn recorder(&self, cx: &App) -> Option<Arc<Recorder>> {
@@ -260,26 +324,12 @@ impl Shell {
         let Some(recorder) = self.recorder(cx) else {
             return;
         };
-        let recorder_host = recorder.host();
         let mut states = recorder.subscribe();
         self.home = HomeState::from_recorder(&states.borrow_and_update());
         cx.spawn(async move |shell, cx| {
             while states.changed().await.is_ok() {
                 let home = HomeState::from_recorder(&states.borrow_and_update());
                 let updated = shell.update(cx, |shell, cx| {
-                    let was_recording = shell.home.is_recording();
-                    let is_recording = home.is_recording();
-                    if was_recording != is_recording {
-                        // The start reminder and the start/stop notifications.
-                        let model = shell.model.read(cx);
-                        crate::pages::settings_tabs::recording::recording_changed(
-                            was_recording,
-                            is_recording,
-                            model.runtime.clone(),
-                            recorder_host.clone(),
-                            &mut cx.to_async(),
-                        );
-                    }
                     if shell.home.becomes_free(&home) {
                         // Scans while recording or saving list the meeting's
                         // raw tracks as interrupted (finalize deletes them
@@ -904,6 +954,7 @@ fn level_bars(recording: &Recording, cx: &App) -> AnyElement {
 /// Show a message from the recorder: a notification in the main window, a
 /// fresh meeting list, or the finished meeting.
 pub(crate) fn show_notice(notice: Notice, cx: &mut App) {
+    let problem = matches!(notice, Notice::Error { .. });
     let notification = match notice {
         Notice::Error {
             title,
@@ -930,7 +981,14 @@ pub(crate) fn show_notice(notice: Notice, cx: &mut App) {
             None
         }
     };
-    if let Some(notification) = notification {
+    let Some(notification) = notification else {
+        return;
+    };
+    if problem {
+        // Without the details, which can name a folder or a meeting.
+        let outside = system_message(text::NOTIFY_PROBLEM, "recording-problem");
+        crate::ui::notify_main_window_and_system(notification, outside, cx);
+    } else {
         crate::ui::notify_main_window(notification, cx);
     }
 }
