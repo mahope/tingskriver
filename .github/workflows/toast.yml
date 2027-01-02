@@ -1,0 +1,100 @@
+name: Windows messages
+on:
+  push:
+    branches: [tmp/toast]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with: {components: clippy}
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libasound2-dev cmake clang libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan1 mesa-vulkan-drivers
+      - run: cargo test --locked -p tingskriver-core --lib -- device_follow meeting_document recording_saver recording_state
+      - run: cargo test --locked -p tingskriver-host --lib recorder
+  messages:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: swatinem/rust-cache@v2
+        with:
+          cache-bin: 'false'
+          save-if: 'false'
+          prefix-key: tingskriver-windows-gpui-release-v2
+          shared-key: windows-gpui-release
+      - name: Portable build
+        shell: pwsh
+        run: |
+          $hook = (Join-Path $env:GITHUB_WORKSPACE ".github/force-portable-ggml.cmake").Replace('\', '/')
+          "CMAKE_PROJECT_INCLUDE=$hook" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "RUSTFLAGS=-C target-cpu=x86-64-v2" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - run: cargo build --release --locked -p tingskriver-app --bin tingskriver-app
+      - name: A virtual cable and a virtual speaker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @{
+            'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip' = 'b950e39f01af1d04ea623c8f6d8eb9b6ea5c477c637295fabf20631c85116bfb'
+            'https://download.vb-audio.com/Download_CABLE/VoicemeeterSetup_v1134.zip' = 'ba0bc8246934ab8f057f5ab434d07ffdcbc309cfe66073af631a66f62eb1f0ad'
+          }
+          foreach ($url in $files.Keys) {
+            $name = Split-Path $url -Leaf
+            Invoke-WebRequest $url -OutFile $name
+            if ((Get-FileHash $name -Algorithm SHA256).Hash -ne $files[$url]) { throw "$name is not the file that was checked" }
+            Expand-Archive $name "$env:RUNNER_TEMP\$([IO.Path]::GetFileNameWithoutExtension($name))"
+          }
+          $cable = "$env:RUNNER_TEMP\VBCABLE_Driver_Pack45"
+          $mixer = "$env:RUNNER_TEMP\VoicemeeterSetup_v1134\voicemeetersetup.exe"
+          # Trust the publishers of these two drivers on this throwaway machine, so no dialog waits for a click.
+          foreach ($path in @("$cable\vbaudio_cable64_win10.cat", $mixer)) {
+            $signer = (Get-AuthenticodeSignature $path).SignerCertificate
+            if (-not $signer) { throw "$path is not signed" }
+            Write-Host "signed by: $($signer.Subject)"
+            $store = New-Object System.Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher', 'LocalMachine'
+            $store.Open('ReadWrite'); $store.Add($signer); $store.Close()
+          }
+          Start-Service Audiosrv
+          foreach ($setup in @("$cable\VBCABLE_Setup_x64.exe", $mixer)) {
+            $p = Start-Process $setup -ArgumentList '-i', '-h' -PassThru -WorkingDirectory (Split-Path $setup)
+            if (-not $p.WaitForExit(60000)) {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+              [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+              New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\out" | Out-Null
+              $image.Save("$env:RUNNER_TEMP\out\setup.png")
+              Write-Host "$(Split-Path $setup -Leaf) waits for something"
+              Stop-Process -Id $p.Id -Force
+            } else { Write-Host "$(Split-Path $setup -Leaf) exit $($p.ExitCode)" }
+          }
+          # The server edition refuses desktop programs the microphone until someone allows it in Settings.
+          foreach ($key in @('HKLM:', 'HKCU:') | ForEach-Object { "$_\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone" }) {
+            foreach ($path in @($key, "$key\NonPackaged")) {
+              if (-not (Test-Path $path)) { New-Item $path -Force | Out-Null }
+              Set-ItemProperty $path -Name Value -Value Allow
+            }
+          }
+          Restart-Service AudioEndpointBuilder -Force
+          Start-Service Audiosrv
+          Start-Sleep 5
+          Get-PnpDevice -Class AudioEndpoint, MEDIA -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, Problem, Class, FriendlyName
+          $speaker = @(Get-PnpDevice -Class AudioEndpoint -Status OK | Where-Object FriendlyName -match '^(Voicemeeter Input|Speakers).*Voicemeeter')[0].FriendlyName
+          if (-not $speaker) { throw 'The virtual speaker is not there' }
+          "SYSTEM_DEVICE=$speaker" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "SYSTEM_PLAY=$speaker" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Messages with the window closed
+        shell: powershell
+        env:
+          MIC_DEVICE: CABLE Output (VB-Audio Virtual Cable)
+        run: ./tools/toast.ps1 -Exe "$PWD\target\release\tingskriver-app.exe" -OutputDir "$env:RUNNER_TEMP\out"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with: {name: messages, path: '${{ runner.temp }}/out', retention-days: 7, if-no-files-found: warn}
