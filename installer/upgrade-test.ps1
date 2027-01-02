@@ -95,9 +95,10 @@ function Invoke-Data([string[]] $arguments) {
   if ($LASTEXITCODE -ne 0) { Fail "upgrade_data.py $($arguments[0]) failed" }
 }
 
-# The one copy of the database from before the upgrade.
+# The one copy of the database from before the upgrade. The published version
+# may have put copies of its own next to it.
 function Get-UpgradeCopy {
-  $folders = @(Get-ChildItem $backups -Directory)
+  $folders = @(Get-ChildItem $backups -Directory -Filter 'before-upgrade-*')
   if ($folders.Count -ne 1 -or $folders[0].Name -notmatch '^before-upgrade-\d+-to-\d+$') {
     Fail "Expected one copy from before the upgrade, found: $($folders.Name -join ', ')"
   }
