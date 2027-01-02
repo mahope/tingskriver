@@ -3,12 +3,19 @@
   Måler ydeevne for den installerede Tingskriver-app (koldstart, varmstart, hukommelse, dikteringstid).
 
 .DESCRIPTION
-  Scriptet ændrer intet. Det starter og lukker kun appen (CloseMainWindow, derefter
-  Stop-Process efter 10 s), læser logfiler og læser en kopi af dikteringshistorikken.
-  Der printes kun tal, aldrig tekstindhold.
+  Scriptet starter appen på en prøvemappe med opdigtede data (-DataMappe) og stopper kun den
+  proces, det selv har startet, med dens underprocesser. Det læser logfiler og en kopi af
+  dikteringshistorikken. Der printes kun tal, aldrig tekstindhold.
 
-  Kør:  powershell -ExecutionPolicy Bypass -File scripts\maal-ydeevne.ps1
-  Se docs/ydeevne.md for metode og begrænsninger.
+  Appen opretter og ændrer selv filer i prøvemappen, skriver i den fælles log og gør ved hver
+  start ufærdige optagelser i musikmappen færdige, uanset datamappe. Derfor nægter scriptet at
+  starte den, når der ligger en ufærdig optagelse.
+
+  Kør:  powershell -ExecutionPolicy Bypass -File scripts\maal-ydeevne.ps1 -DataMappe C:\prøve
+  Brug ikke pc'en imens (ca. 7 min): vinduet åbner fem gange. Se docs/ydeevne.md.
+
+  Exitkoder: 1 forkert brug, 2 optagelse i gang eller ufærdig, 3 Tingskriver kører allerede,
+  4 appen startede ikke eller gik ned, 5 ingen app at måle på.
 
 .PARAMETER Repetitioner
   Antal gentagelser pr. måling. Medianen bruges. Standard 5.
@@ -20,7 +27,16 @@
   Antal seneste dikteringer der indgår i p50/p95. Standard 50.
 
 .PARAMETER ExeSti
-  Sti til appen. Standard %LOCALAPPDATA%\Tingskriver\tingskriver.exe.
+  Sti til appen. Standard er den nye app (GPUI),
+  %LOCALAPPDATA%\TingskriverApp\current\tingskriver-app.exe. Filnavnet bestemmer også, hvilken
+  proces og hvilken logfil der læses. Den gamle app (tingskriver.exe) har ingen prøvemappe og
+  kan kun måles med -KunDiktering og -KunHukommelse.
+
+.PARAMETER DataMappe
+  Prøvemappen, appen startes på. Skal angives, når scriptet starter appen. Den skal være tom
+  eller allerede brugt som prøvemappe (filen kun-opdigtede-data.txt). Aldrig din egen datamappe
+  og aldrig en kopi af den: appen kan sende afleveringer, der venter i kopien. Dikteringerne
+  læses også dér, og loggen læses ikke, for den er fælles for alle datamapper.
 
 .PARAMETER TomgangSekunder
   Ventetid fra første synlige vindue til hukommelsesmåling. Standard 60.
@@ -30,20 +46,21 @@
 
 .PARAMETER KunKoldstart
   Mål én koldstart og afslut. Kør efter en genstart af pc'en; brug -KoldLog for at samle
-  flere kørsler (én tekstlinje pr. kørsel) og få medianen.
+  flere kørsler (én tekstlinje pr. kørsel) og få medianen. Kræver -DataMappe.
 
 .PARAMETER KunHukommelse
   Mål hukommelse og CPU på en allerede kørende app (fx lige efter et møde) og afslut.
   Starter, lukker og rører ikke appen.
 
 .PARAMETER KoldLog
-  Valgfri sti til en tekstfil som -KunKoldstart tilføjer sin måling til. Er det eneste scriptet skriver.
+  Valgfri sti til en tekstfil som -KunKoldstart tilføjer sin måling til.
 #>
 param(
     [int]$Repetitioner = 5,
     [int]$EfterMinutter = 0,
     [int]$Dikteringer = 50,
-    [string]$ExeSti = (Join-Path $env:LOCALAPPDATA 'Tingskriver\tingskriver.exe'),
+    [string]$ExeSti = (Join-Path $env:LOCALAPPDATA 'TingskriverApp\current\tingskriver-app.exe'),
+    [string]$DataMappe,
     [int]$TomgangSekunder = 60,
     [switch]$KunDiktering,
     [switch]$KunKoldstart,
@@ -55,7 +72,10 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $AppId = 'dk.mahoje.tingskriver'
-$ProcessNavn = 'tingskriver'
+# Den gamle app hedder tingskriver.exe, den nye tingskriver-app.exe; loggen hedder det samme.
+$ProcessNavn = [IO.Path]::GetFileNameWithoutExtension($ExeSti)
+$StarterAppen = -not ($KunDiktering -or $KunHukommelse)
+$ProeveMaerke = 'kun-opdigtede-data.txt'
 $VinduTimeoutMs = 60000
 $LukTimeoutSek = 10
 
@@ -83,8 +103,10 @@ function Format-Num($v, [int]$Decimals = 0) {
     return ([double]$v).ToString("N$Decimals", [System.Globalization.CultureInfo]::GetCultureInfo('da-DK'))
 }
 
+# Alle udgaver af Tingskriver, den gamle og den nye.
 function Get-AppProcesses {
-    return @(Get-Process -Name $ProcessNavn -ErrorAction SilentlyContinue)
+    return @(Get-Process -Name 'tingskriver', 'tingskriver-app', $ProcessNavn -ErrorAction SilentlyContinue |
+        Sort-Object Id -Unique)
 }
 
 # ---------------------------------------------------------------- Win32
@@ -94,6 +116,23 @@ using System;
 using System.Runtime.InteropServices;
 public static class TsWin {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sec, uint mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFinalPathNameByHandleW(IntPtr handle, System.Text.StringBuilder path, uint size, uint flags);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+    // The folder's own path: without junctions, links, short names and drives made by subst.
+    public static string FinalPath(string path) {
+        IntPtr handle = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        if (handle == new IntPtr(-1)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            var text = new System.Text.StringBuilder(32768);
+            uint length = GetFinalPathNameByHandleW(handle, text, (uint)text.Capacity, 0);
+            if (length == 0 || length >= text.Capacity) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            return text.ToString();
+        } finally { CloseHandle(handle); }
+    }
 }
 '@
 
@@ -101,8 +140,11 @@ public static class TsWin {
 
 function Get-RecordingFolders {
     $folders = @()
-    $music = [Environment]::GetFolderPath('MyMusic')
-    if ($music) { $folders += (Join-Path $music 'tingskriver-recordings') }
+    # Appen bruger Dokumenter, når der ikke er en musikmappe.
+    foreach ($known in @('MyMusic', 'MyDocuments')) {
+        $base = [Environment]::GetFolderPath($known)
+        if ($base) { $folders += (Join-Path $base 'tingskriver-recordings') }
+    }
     $folders += (Join-Path $env:USERPROFILE 'Music\tingskriver-recordings')
     # Brugerens valgte mappe (save_folder) står i appens store-fil; den læses kun, aldrig skrives.
     $prefs = Join-Path (Join-Path $env:APPDATA $AppId) 'recording_preferences.json'
@@ -116,69 +158,130 @@ function Get-RecordingFolders {
     return @($folders | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ })
 }
 
-# Stopper hvis filer i optagelsesmappen er ændret de seneste 2 minutter.
+# Stopper, hvis filer i optagelsesmappen er ændret de seneste 2 minutter.
 function Assert-NoRecordingInProgress {
-    $cutoff = (Get-Date).AddMinutes(-2)
-    foreach ($f in (Get-RecordingFolders)) {
-        $recent = @(Get-ChildItem -LiteralPath $f -Recurse -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.LastWriteTime -gt $cutoff })
-        if ($recent.Count -gt 0) {
-            Write-Warning "Der ser ud til at foregå en optagelse: $($recent.Count) fil(er) i '$f' er ændret de seneste 2 minutter."
-            Write-Warning 'Scriptet stopper uden at have startet eller lukket noget. Vent til optagelsen er færdig og kør igen.'
-            exit 2
-        }
+    $recent = Get-RecentRecordingFiles
+    if ($recent -gt 0) {
+        Write-Warning "Der ser ud til at foregå en optagelse: $recent fil(er) i optagelsesmappen er ændret de seneste 2 minutter."
+        Write-Warning 'Vent til optagelsen er færdig og kør igen.'
+        exit 2
     }
 }
 
+function Get-RecentRecordingFiles {
+    $cutoff = (Get-Date).AddMinutes(-2)
+    $count = 0
+    foreach ($f in (Get-RecordingFolders)) {
+        $count += @(Get-ChildItem -LiteralPath $f -Recurse -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -gt $cutoff }).Count
+    }
+    return $count
+}
+
 function Assert-AppNotRunning {
-    $running = Get-AppProcesses
-    if ($running.Count -gt 0) {
-        Write-Warning 'tingskriver.exe kører allerede. Scriptet rører ikke en kørende app (der kan være en optagelse i gang).'
+    if ((Get-AppProcesses).Count -gt 0) {
+        Write-Warning 'Tingskriver kører allerede. Scriptet rører ikke en kørende app (der kan være en optagelse i gang).'
         Write-Warning 'Luk appen selv (også fra tray) og kør igen.'
         exit 3
     }
 }
 
+# Appen gør ufærdige optagelser færdige, hver gang den starter, også på en prøvemappe: den skriver i
+# mødets mappe og prøver højst tre gange. Det må en måling ikke bruge af.
+function Assert-NoUnfinishedRecording {
+    foreach ($f in (Get-RecordingFolders)) {
+        $unfinished = @(Get-ChildItem -LiteralPath $f -Directory -Force |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.checkpoints') })
+        if ($unfinished.Count -gt 0) {
+            Write-Warning "Der ligger $($unfinished.Count) ufærdig(e) optagelse(r) i musikmappen. Appen ville ændre dem ved start."
+            Write-Warning 'Scriptet stopper uden at have startet appen. Åbn Tingskriver, og gør optagelserne færdige først.'
+            exit 2
+        }
+    }
+}
+
+# Den opløste sti til en prøvemappe, der må bruges. Stier sammenlignes, som Windows selv skriver dem,
+# så en anden stavning, et kort navn, en junction eller et subst-drev ikke slipper igennem.
+function Resolve-TestFolder([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { throw 'Angiv -DataMappe: en tom prøvemappe til appen.' }
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { throw 'Mappen i -DataMappe findes ikke.' }
+    $final = [TsWin]::FinalPath((Resolve-Path -LiteralPath $Path).ProviderPath)
+    if ($final -notmatch '^\\\\\?\\[A-Za-z]:\\') { throw '-DataMappe skal ligge på et lokalt drev.' }
+    foreach ($known in @('ApplicationData', 'LocalApplicationData')) {
+        $real = Join-Path ([Environment]::GetFolderPath($known)) $AppId
+        if (-not (Test-Path -LiteralPath $real)) { continue }
+        $a = $final.TrimEnd('\') + '\'
+        $b = [TsWin]::FinalPath($real).TrimEnd('\') + '\'
+        if ($a.StartsWith($b, [StringComparison]::OrdinalIgnoreCase) -or $b.StartsWith($a, [StringComparison]::OrdinalIgnoreCase)) {
+            throw '-DataMappe må ikke være appens egen datamappe, ligge i den eller have den i sig.'
+        }
+    }
+    $folder = $final.Substring(4)
+    $marker = Join-Path $folder $ProeveMaerke
+    if (-not (Test-Path -LiteralPath $marker)) {
+        if (@(Get-ChildItem -LiteralPath $folder -Force | Select-Object -First 1).Count -gt 0) {
+            throw "-DataMappe skal være tom eller have filen $ProeveMaerke. Brug aldrig en kopi af dine egne data."
+        }
+        [IO.File]::WriteAllText($marker, "Prøvemappe til scripts/maal-ydeevne.ps1. Kun opdigtede data.`r`n")
+    }
+    return $folder
+}
+
 # ---------------------------------------------------------------- start / luk
 
-# Starter appen og returnerer @{ Ms; Process } når hovedvinduet er synligt, ellers Ms = $null.
+# Den proces, scriptet selv har startet, til den er stoppet igen.
+$script:Startet = $null
+
+# Starter appen og returnerer tiden i ms, til hovedvinduet er synligt. Kommer det ikke, stopper målingen.
 function Start-AppTimed {
+    Assert-NoRecordingInProgress
+    Assert-NoUnfinishedRecording
+    Assert-AppNotRunning
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $proc = Start-Process -FilePath $ExeSti -PassThru
-    $ms = $null
+    $script:Startet = Start-Process -FilePath $ExeSti -PassThru
+    $proc = $script:Startet
+    # Uden et håndtag til processen kendes dens afslutning ikke sikkert bagefter.
+    $null = $proc.Handle
     while ($sw.ElapsedMilliseconds -lt $VinduTimeoutMs) {
         $proc.Refresh()
         if ($proc.HasExited) { break }
         $h = $proc.MainWindowHandle
-        if ($h -ne [IntPtr]::Zero -and [TsWin]::IsWindowVisible($h)) {
-            $ms = $sw.Elapsed.TotalMilliseconds
-            break
-        }
+        if ($h -ne [IntPtr]::Zero -and [TsWin]::IsWindowVisible($h)) { return $sw.Elapsed.TotalMilliseconds }
         Start-Sleep -Milliseconds 10
     }
-    return @{ Ms = $ms; Process = $proc }
+    Assert-AppAlive
+    Write-Warning "Hovedvinduet blev ikke synligt inden for $($VinduTimeoutMs / 1000) s. Der er ikke målt noget."
+    exit 4
 }
 
-# Appen skjuler sig i tray ved CloseMainWindow (CloseRequested -> prevent_close), så processen
-# afsluttes normalt ikke af sig selv. Fallback: Stop-Process på appen og alle dens efterkommere,
-# så llama-helper/ffmpeg ikke efterlades som forældreløse. Varmstart måles derfor efter et kill.
-function Stop-AppGracefully($Proc) {
-    $roots = @(Get-AppProcesses | ForEach-Object { $_.Id })
-    foreach ($p in (Get-AppProcesses)) {
-        [void]$p.CloseMainWindow()
+function Assert-AppAlive {
+    if ($script:Startet.HasExited) {
+        Write-Warning 'Appen lukkede af sig selv eller gav pladsen til en anden Tingskriver. Der er ikke målt noget.'
+        exit 4
     }
-    $deadline = (Get-Date).AddSeconds($LukTimeoutSek)
-    while ((Get-Date) -lt $deadline -and (Get-AppProcesses).Count -gt 0) {
-        Start-Sleep -Milliseconds 200
+}
+
+# Stopper kun den proces, scriptet har startet, og dens underprocesser (llama-helper, ffmpeg m.fl.).
+# Appen skjuler sig i tray ved CloseMainWindow, så den ender normalt med at blive stoppet hårdt.
+# Varmstart måles derfor efter et kill. Optages der, får appen lov at køre videre.
+function Stop-StartedApp {
+    $proc = $script:Startet
+    if ($null -eq $proc) { return }
+    $script:Startet = $null
+    if ($proc.HasExited) { return }
+    if ((Get-RecentRecordingFiles) -gt 0) {
+        Write-Warning 'Der ser ud til at foregå en optagelse. Appen kører videre på prøvemappen; stop den selv.'
+        exit 2
     }
-    $left = Get-AppProcesses
-    if ($left.Count -gt 0) {
-        Write-Host "  (appen lukkede ikke selv inden $LukTimeoutSek s - den skjuler sig i tray - bruger Stop-Process)"
-        $ids = @(Get-ProcessTreeIds $roots)
-        Stop-Process -Id $ids -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 500
+    [void]$proc.CloseMainWindow()
+    if (-not $proc.WaitForExit($LukTimeoutSek * 1000)) {
+        Write-Host "  (appen lukkede ikke selv inden $LukTimeoutSek s - den skjuler sig i tray - og stoppes)"
+        $children = @(Get-ProcessTreeIds @($proc.Id) | Where-Object { $_ -ne $proc.Id })
+        if (-not $proc.HasExited) { $proc.Kill() }
+        [void]$proc.WaitForExit(10000)
+        if ($children.Count -gt 0) { Stop-Process -Id $children -Force -ErrorAction SilentlyContinue }
     }
-    # Underprocesser (webview2) lukker typisk med forælderen; giv dem et øjeblik.
+    # Underprocesser lukker typisk med forælderen; giv dem et øjeblik.
     Start-Sleep -Seconds 2
 }
 
@@ -186,14 +289,18 @@ function Stop-AppGracefully($Proc) {
 
 # Procestræ: appen og alle efterkommere (msedgewebview2, llama-helper, ffmpeg osv.).
 function Get-ProcessTreeIds([int[]]$RootIds) {
-    $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId)
+    $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate)
+    # Windows genbruger numre: et barn er startet efter sin forælder.
+    $started = @{}
+    foreach ($p in $all) { $started[[int]$p.ProcessId] = $p.CreationDate }
     $ids = New-Object 'System.Collections.Generic.HashSet[int]'
     foreach ($r in $RootIds) { [void]$ids.Add($r) }
     $changed = $true
     while ($changed) {
         $changed = $false
         foreach ($p in $all) {
-            if ($ids.Contains([int]$p.ParentProcessId) -and -not $ids.Contains([int]$p.ProcessId)) {
+            if ($ids.Contains([int]$p.ParentProcessId) -and -not $ids.Contains([int]$p.ProcessId) -and
+                $p.CreationDate -ge $started[[int]$p.ParentProcessId]) {
                 [void]$ids.Add([int]$p.ProcessId)
                 $changed = $true
             }
@@ -204,7 +311,10 @@ function Get-ProcessTreeIds([int[]]$RootIds) {
 
 # Returnerer MB for working set og private bytes pr. gruppe, samt antal processer.
 function Get-MemorySample {
-    $roots = @(Get-AppProcesses | ForEach-Object { $_.Id })
+    # Den startede app, eller med -KunHukommelse den, der allerede kører.
+    $roots = if ($script:Startet) { @($script:Startet.Id) } else {
+        @(Get-Process -Name $ProcessNavn -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    }
     $res = @{
         AppWS = 0.0; AppPB = 0.0
         WebViewWS = 0.0; WebViewPB = 0.0; WebViewCount = 0
@@ -212,7 +322,7 @@ function Get-MemorySample {
         TotalWS = 0.0; TotalPB = 0.0
         CpuSeconds = 0.0
     }
-    if ($roots.Count -eq 0) { return $res }
+    if (@($roots).Count -eq 0) { return $res }
     foreach ($id in (Get-ProcessTreeIds $roots)) {
         $p = Get-Process -Id $id -ErrorAction SilentlyContinue
         if (-not $p) { continue }
@@ -242,6 +352,7 @@ function Measure-Idle([int]$WaitSeconds) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     if ($cpuWindow -gt 0) { Start-Sleep -Seconds $cpuWindow }
     $after = Get-MemorySample
+    if ($script:Startet) { Assert-AppAlive }
     $elapsed = [math]::Max($sw.Elapsed.TotalSeconds, 0.001)
     $cores = [Environment]::ProcessorCount
     $after.CpuPct = [math]::Max(0.0, ($after.CpuSeconds - $before.CpuSeconds) / $elapsed / $cores * 100)
@@ -251,8 +362,9 @@ function Measure-Idle([int]$WaitSeconds) {
 # ---------------------------------------------------------------- dikteringstid
 
 function Get-LogLatencies([int]$Max) {
+    if ($DataMappe) { return @() }
     $dir = Join-Path $env:LOCALAPPDATA "$AppId\logs"
-    $files = @('tingskriver.log.2', 'tingskriver.log.1', 'tingskriver.log') |
+    $files = @("$ProcessNavn.log.2", "$ProcessNavn.log.1", "$ProcessNavn.log") |
         ForEach-Object { Join-Path $dir $_ } | Where-Object { Test-Path -LiteralPath $_ }
     $re = [regex]'Dictation: (\d+) ms from release to text \(engine (\w+), (\d+) ms audio, \d+ chars, app .*, method (\w+)\)\s*$'
     $rows = New-Object System.Collections.Generic.List[object]
@@ -273,15 +385,17 @@ function Get-LogLatencies([int]$Max) {
         } finally { $sr.Dispose() }
     }
     if ($rows.Count -gt $Max) { return @($rows | Select-Object -Last $Max) }
-    return @($rows)
+    # @(...) om en List[object] fejler i PowerShell ("Argument types do not match").
+    return $rows.ToArray()
 }
 
 # Kører en SELECT mod en kopi af dictation.sqlite. Returnerer @{ Status; Lines }.
 function Invoke-DictationQuery([string]$Query) {
     $dbName = 'dictation.sqlite'
     $db = $null
-    foreach ($base in @($env:APPDATA, $env:LOCALAPPDATA)) {
-        $cand = Join-Path (Join-Path $base $AppId) $dbName
+    $mapper = if ($DataMappe) { @($DataMappe) } else { @($env:APPDATA, $env:LOCALAPPDATA | ForEach-Object { Join-Path $_ $AppId }) }
+    foreach ($mappe in $mapper) {
+        $cand = Join-Path $mappe $dbName
         if (Test-Path -LiteralPath $cand) { $db = $cand; break }
     }
     if (-not $db) { return @{ Status = "$dbName findes ikke"; Lines = @() } }
@@ -344,6 +458,8 @@ function Get-StepValues($Rows, [string]$Prop) {
 }
 
 function Summarize-Latency($Rows) {
+    # En funktion, der returnerer en tom liste, giver $null, og det må ikke tælle som en måling på 0 ms.
+    $Rows = @($Rows | Where-Object { $null -ne $_ -and $null -ne $_.LatencyMs })
     $lat = @($Rows | ForEach-Object { $_.LatencyMs })
     # "15 s tale": optagelser mellem 10 og 20 s.
     $mid = @($Rows | Where-Object { $_.AudioMs -ge 10000 -and $_.AudioMs -le 20000 } | ForEach-Object { $_.LatencyMs })
@@ -395,84 +511,89 @@ function Get-MachineInfo {
 # ================================================================ kørsel
 
 if ($Repetitioner -lt 1) { throw 'Repetitioner skal være mindst 1.' }
+if ($StarterAppen -and $ProcessNavn -ne 'tingskriver-app') {
+    throw 'Kun den nye app (tingskriver-app.exe) kan startes på en prøvemappe. Brug -KunDiktering eller -KunHukommelse.'
+}
+if ($StarterAppen -or $PSBoundParameters.ContainsKey('DataMappe')) { $DataMappe = Resolve-TestFolder $DataMappe }
 
 if ($KunHukommelse) {
-    if ((Get-AppProcesses).Count -eq 0) { Write-Warning 'tingskriver.exe kører ikke.'; exit 5 }
+    if (@(Get-Process -Name $ProcessNavn -ErrorAction SilentlyContinue).Count -eq 0) { Write-Warning "$ProcessNavn.exe kører ikke."; exit 5 }
     $m = Measure-Idle 10
     Write-Output ''
     Write-Output '| Måling | Værdi | Enhed |'
     Write-Output '|---|---|---|'
     Write-Output ("| Working set, i alt | {0} | MB |" -f (Format-Num $m.TotalWS))
     Write-Output ("| Private bytes, i alt | {0} | MB |" -f (Format-Num $m.TotalPB))
-    Write-Output ("| - tingskriver.exe, working set | {0} | MB |" -f (Format-Num $m.AppWS))
+    Write-Output ("| - {1}.exe, working set | {0} | MB |" -f (Format-Num $m.AppWS), $ProcessNavn)
     Write-Output ("| - msedgewebview2.exe, working set ({1} processer) | {0} | MB |" -f (Format-Num $m.WebViewWS), $m.WebViewCount)
     Write-Output ("| - øvrige underprocesser, working set ({1} processer) | {0} | MB |" -f (Format-Num $m.AndreWS), $m.AndreCount)
     Write-Output ("| CPU (10 s) | {0} | % |" -f (Format-Num $m.CpuPct 2))
     exit 0
 }
 
-Assert-NoRecordingInProgress
+if ($StarterAppen -and -not (Test-Path -LiteralPath $ExeSti)) { throw "Appen findes ikke: $ExeSti (brug -ExeSti)." }
 
 $machine = Get-MachineInfo
 $result = [ordered]@{}
 
-if (-not $KunDiktering) {
-    if (-not (Test-Path -LiteralPath $ExeSti)) { throw "Appen findes ikke: $ExeSti (brug -ExeSti)." }
-    Assert-AppNotRunning
-}
-
-if ($KunKoldstart) {
-    Write-Host 'Måler én koldstart (kør lige efter en genstart af pc''en for et rigtigt koldt tal).'
-    $r = Start-AppTimed
-    Stop-AppGracefully $r.Process
-    if ($null -eq $r.Ms) { Write-Warning 'Hovedvinduet blev ikke synligt inden for 60 s.'; exit 4 }
-    Write-Host ("Koldstart: {0} ms" -f (Format-Num $r.Ms))
-    if ($KoldLog) {
-        [IO.File]::AppendAllText($KoldLog, ([math]::Round($r.Ms).ToString([Globalization.CultureInfo]::InvariantCulture) + "`r`n"))
-        $all = @(Get-Content -LiteralPath $KoldLog | Where-Object { $_ -match '^\d+(\.\d+)?$' } |
-            ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) })
-        Write-Host ("Median over {0} kørsler i {1}: {2} ms" -f $all.Count, $KoldLog, (Format-Num (Get-Median $all)))
-    }
-    exit 0
-}
-
-if (-not $KunDiktering) {
-    $koldMs = @(); $varmMs = @()
-    $idle = @(); $late = @()
-    for ($i = 1; $i -le $Repetitioner; $i++) {
-        Write-Host "Kørsel $i af ${Repetitioner}: starter appen..."
-        Assert-NoRecordingInProgress
-        $r = Start-AppTimed
-        if ($null -eq $r.Ms) {
-            Write-Warning 'Hovedvinduet blev ikke synligt inden for 60 s (appen starter måske minimeret til tray). Tiden tæller ikke med.'
-        } elseif ($i -eq 1) {
-            $koldMs += $r.Ms
-        } else {
-            $varmMs += $r.Ms
+if ($StarterAppen) {
+    # Prøvemappen, og ingen opdatering midt i målingen. Kun til appen: de gamle værdier sættes tilbage til sidst.
+    $miljoe = @{ TINGSKRIVER_DATA_DIR = $DataMappe; TINGSKRIVER_UPDATE_FEED = 'off' }
+    $foer = @{}
+    foreach ($navn in $miljoe.Keys) { $foer[$navn] = [Environment]::GetEnvironmentVariable($navn) }
+    try {
+        foreach ($navn in $miljoe.Keys) { Set-Item -Path "Env:$navn" -Value $miljoe[$navn] }
+        if ($KunKoldstart) {
+            Write-Host 'Måler én koldstart (kør lige efter en genstart af pc''en for et rigtigt koldt tal).'
+            $ms = Start-AppTimed
+            Stop-StartedApp
+            Write-Host ("Koldstart: {0} ms" -f (Format-Num $ms))
+            if ($KoldLog) {
+                [IO.File]::AppendAllText($KoldLog, ([math]::Round($ms).ToString([Globalization.CultureInfo]::InvariantCulture) + "`r`n"))
+                $all = @(Get-Content -LiteralPath $KoldLog | Where-Object { $_ -match '^\d+(\.\d+)?$' } |
+                    ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) })
+                Write-Host ("Median over {0} kørsler i {1}: {2} ms" -f $all.Count, $KoldLog, (Format-Num (Get-Median $all)))
+            }
+            exit 0
         }
-        Write-Host "  tomgangsmåling om $TomgangSekunder s..."
-        $idle += , (Measure-Idle $TomgangSekunder)
-        if ($EfterMinutter -gt 0) {
-            # CloseMainWindow skjuler hovedvinduet i tray, så målingen efter ventetiden er en tray-måling.
-            foreach ($p in (Get-AppProcesses)) { [void]$p.CloseMainWindow() }
-            Write-Host "  vinduet skjult i tray; venter $EfterMinutter min før næste måling..."
-            Start-Sleep -Seconds ($EfterMinutter * 60)
-            $late += , (Measure-Idle 10)
+        $koldMs = @(); $varmMs = @()
+        $idle = @(); $late = @()
+        for ($i = 1; $i -le $Repetitioner; $i++) {
+            Write-Host "Kørsel $i af ${Repetitioner}: starter appen..."
+            $ms = Start-AppTimed
+            if ($i -eq 1) { $koldMs += $ms } else { $varmMs += $ms }
+            Write-Host "  tomgangsmåling om $TomgangSekunder s..."
+            $idle += , (Measure-Idle $TomgangSekunder)
+            if ($EfterMinutter -gt 0) {
+                # CloseMainWindow skjuler hovedvinduet i tray, så målingen efter ventetiden er en tray-måling.
+                [void]$script:Startet.CloseMainWindow()
+                Write-Host "  vinduet skjult i tray; venter $EfterMinutter min før næste måling..."
+                Start-Sleep -Seconds ($EfterMinutter * 60)
+                $late += , (Measure-Idle 10)
+            }
+            Write-Host '  lukker appen...'
+            Stop-StartedApp
+            Write-Host '  pause 3 s'
+            Start-Sleep -Seconds 3
         }
-        Write-Host '  lukker appen...'
-        Stop-AppGracefully $r.Process
-        Write-Host '  pause 3 s'
-        Start-Sleep -Seconds 3
+        $result.Kold = $koldMs
+        $result.Varm = $varmMs
+        $result.Idle = $idle
+        $result.Late = $late
+    } finally {
+        # Også ved fejl og Ctrl+C.
+        try { Stop-StartedApp } finally {
+            foreach ($navn in $foer.Keys) {
+                if ($null -eq $foer[$navn]) { Remove-Item -Path "Env:$navn" -ErrorAction SilentlyContinue }
+                else { Set-Item -Path "Env:$navn" -Value $foer[$navn] }
+            }
+        }
     }
-    $result.Kold = $koldMs
-    $result.Varm = $varmMs
-    $result.Idle = $idle
-    $result.Late = $late
 }
 
 $logRows = @()
 $histRes = @{ Status = 'sprunget over'; Rows = @() }
-try { $logRows = Get-LogLatencies $Dikteringer } catch { Write-Warning "Kunne ikke læse loggen: $($_.Exception.Message)" }
+try { $logRows = @(Get-LogLatencies $Dikteringer) } catch { Write-Warning "Kunne ikke læse loggen: $($_.Exception.Message)" }
 try { $histRes = Get-HistoryLatencies $Dikteringer } catch { Write-Warning "Kunne ikke læse historikken: $($_.Exception.Message)" }
 $stepRes = @{ Status = 'sprunget over'; Providers = [ordered]@{} }
 try { $stepRes = Get-StepTimings $Dikteringer } catch { Write-Warning "Kunne ikke læse dikteringstider: $($_.Exception.Message)" }
@@ -515,8 +636,8 @@ if (-not $KunDiktering) {
     $i0 = $result.Idle
     Add-Row "Tomgang efter $TomgangSekunder s: working set, i alt" (Med $i0 'TotalWS') 'MB' 'app + alle underprocesser' 'tomgang_ws_total_mb'
     Add-Row "Tomgang efter $TomgangSekunder s: private bytes, i alt" (Med $i0 'TotalPB') 'MB' 'app + alle underprocesser' 'tomgang_pb_total_mb'
-    Add-Row '- tingskriver.exe: working set' (Med $i0 'AppWS') 'MB' '' 'tomgang_ws_app_mb'
-    Add-Row '- tingskriver.exe: private bytes' (Med $i0 'AppPB') 'MB' '' 'tomgang_pb_app_mb'
+    Add-Row "- $ProcessNavn.exe: working set" (Med $i0 'AppWS') 'MB' '' 'tomgang_ws_app_mb'
+    Add-Row "- $ProcessNavn.exe: private bytes" (Med $i0 'AppPB') 'MB' '' 'tomgang_pb_app_mb'
     Add-Row '- msedgewebview2.exe: working set' (Med $i0 'WebViewWS') 'MB' "antal processer (median): $(Format-Num (Med $i0 'WebViewCount'))" 'tomgang_ws_webview_mb'
     Add-Row '- msedgewebview2.exe: private bytes' (Med $i0 'WebViewPB') 'MB' '' 'tomgang_pb_webview_mb'
     Add-Row '- øvrige underprocesser: working set' (Med $i0 'AndreWS') 'MB' "llama-helper, ffmpeg m.fl.; antal (median): $(Format-Num (Med $i0 'AndreCount'))" 'tomgang_ws_andre_mb'
