@@ -964,7 +964,7 @@ pub async fn api_test_custom_openai_connection(
     let url = format!("{}/chat/completions", endpoint.trim_end_matches('/'));
 
     // Create a minimal test request
-    let test_request = serde_json::json!({
+    let mut test_request = serde_json::json!({
         "model": model,
         "messages": [
             {
@@ -974,6 +974,12 @@ pub async fn api_test_custom_openai_connection(
         ],
         "max_tokens": 5
     });
+    if crate::providers::openai_models::is_openai_api(&endpoint) {
+        // OpenAI's models reason first; five tokens would stop them mid-thought.
+        if let Some(body) = test_request.as_object_mut() {
+            body.remove("max_tokens");
+        }
+    }
 
     let client = reqwest::Client::builder()
         .timeout(crate::http::TIMEOUT)

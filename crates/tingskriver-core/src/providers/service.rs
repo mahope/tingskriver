@@ -69,7 +69,7 @@ impl ProviderService {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("Udbyderindstillingerne kunne ikke læses: {e}")),
         };
-        let config: ProvidersConfig = serde_json::from_str(&text).map_err(|e| {
+        let mut config: ProvidersConfig = serde_json::from_str(&text).map_err(|e| {
             format!(
                 "Udbyderindstillingerne i {} er ødelagte: {e}",
                 path.display()
@@ -81,6 +81,8 @@ impl ProviderService {
                 config.version
             ));
         }
+        // Written back the next time the settings are saved.
+        super::openai_models::update_config(&mut config);
         Ok(Some(config))
     }
 

@@ -100,6 +100,14 @@ impl DatabaseManager {
             return Err(fail(kind_from_sqlx(&e), e.to_string()));
         }
 
+        // A model OpenAI has shut down only fails summaries, so a failure here
+        // does not keep the database closed.
+        match crate::providers::openai_models::update_database(&pool).await {
+            Ok(0) => {}
+            Ok(count) => log::info!("Replaced {count} retired OpenAI model(s) in the settings"),
+            Err(e) => log::warn!("Could not replace retired OpenAI models: {e}"),
+        }
+
         Ok(DatabaseManager { pool, changes })
     }
 

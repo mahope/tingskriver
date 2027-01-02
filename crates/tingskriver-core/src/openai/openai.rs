@@ -1,5 +1,6 @@
 #![deny(clippy::disallowed_methods)]
 
+use crate::providers::{model::Capability, openai_models};
 use serde::{Deserialize, Serialize};
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
@@ -38,42 +39,16 @@ static MODELS_CACHE: RwLock<Option<CacheEntry>> = RwLock::new(None);
 /// Cache TTL in seconds
 const CACHE_TTL_SECS: u64 = 300;
 
-/// Fallback models when API fetch fails (matches frontend hardcoded values)
-const FALLBACK_MODELS: &[&str] = &[
-    "gpt-5",
-    "gpt-5-mini",
-    "gpt-4o",
-    "gpt-4.1",
-    "gpt-4-turbo",
-    "gpt-3.5-turbo",
-    "gpt-4o-2024-11-20",
-    "gpt-4o-2024-08-06",
-    "gpt-4o-mini-2024-07-18",
-    "gpt-4.1-2025-04-14",
-    "gpt-4.1-nano-2025-04-14",
-    "gpt-4.1-mini-2025-04-14",
-    "o4-mini-2025-04-16",
-    "o3-2025-04-16",
-    "o3-mini-2025-01-31",
-    "o1-2024-12-17",
-    "o1-mini-2024-09-12",
-    "gpt-4-turbo-2024-04-09",
-    "gpt-4-0125-Preview",
-    "gpt-4-vision-preview",
-    "gpt-4-1106-Preview",
-    "gpt-3.5-turbo-0125",
-    "gpt-3.5-turbo-1106",
-];
-
-/// Get fallback models as OpenAIModel vec
+/// The models offered when the API fetch fails
 fn get_fallback_models() -> Vec<OpenAIModel> {
-    FALLBACK_MODELS
+    openai_models::CHAT_MODELS
         .iter()
         .map(|id| OpenAIModel { id: id.to_string() })
         .collect()
 }
 
 /// Check if model is a chat-capable model (filter out embedding, tts, etc.)
+/// that OpenAI is not shutting down
 fn is_chat_model(model_id: &str) -> bool {
     let id = model_id.to_lowercase();
     // Include gpt-*, o1-*, o3-*, o4-* models
@@ -92,6 +67,10 @@ fn is_chat_model(model_id: &str) -> bool {
         && !id.contains("instruct")
         && !id.contains("realtime")
         && !id.contains("audio")
+        && !id.contains("transcribe")
+        && !id.contains("image")
+        && !id.contains("live")
+        && openai_models::replacement(Capability::Chat, &id).is_none()
 }
 
 /// Fetch OpenAI models from API
@@ -193,5 +172,30 @@ pub fn clear_cache() {
     if let Ok(mut cache) = MODELS_CACHE.write() {
         *cache = None;
         log::info!("OpenAI models cache cleared");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_current_chat_models_are_offered() {
+        for model in get_fallback_models() {
+            assert!(is_chat_model(&model.id), "{}", model.id);
+        }
+        assert!(is_chat_model("gpt-5.6-terra"));
+        for model in [
+            "gpt-4o",
+            "GPT-4o-mini",
+            "o3-2025-04-16",
+            "gpt-transcribe",
+            "gpt-live-1.1",
+            "gpt-image-2.6-flare",
+            "gpt-realtime-2.1",
+            "whisper-1",
+        ] {
+            assert!(!is_chat_model(model), "{model}");
+        }
     }
 }

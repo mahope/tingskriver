@@ -1,5 +1,6 @@
 use crate::database::models::{Setting, TranscriptSetting};
 use crate::providers::migrate::{delete_legacy_key, legacy_key, store_legacy_key, LegacyTable};
+use crate::providers::openai_models::DEFAULT_CHAT_MODEL;
 use crate::summary::CustomOpenAIConfig;
 use sqlx::SqlitePool;
 
@@ -100,13 +101,14 @@ impl SettingsRepository {
         let query = format!(
             r#"
             INSERT INTO settings (id, provider, model, whisperModel, "{}")
-            VALUES ('1', 'openai', 'gpt-4o-2024-11-20', 'large-v3', $1)
+            VALUES ('1', 'openai', '{}', 'large-v3', $1)
             ON CONFLICT(id) DO UPDATE SET
                 "{}" = $1
             "#,
-            api_key_column, api_key_column
+            api_key_column, DEFAULT_CHAT_MODEL, api_key_column
         );
-        let in_column = (!store_legacy_key(LegacyTable::Summary, provider, api_key)).then_some(api_key);
+        let in_column =
+            (!store_legacy_key(LegacyTable::Summary, provider, api_key)).then_some(api_key);
         sqlx::query(&query).bind(in_column).execute(pool).await?;
 
         Ok(())
@@ -157,7 +159,6 @@ impl SettingsRepository {
                 .fetch_optional(pool)
                 .await?;
         Ok(setting)
-
     }
 
     pub async fn save_transcript_config(
@@ -208,9 +209,12 @@ impl SettingsRepository {
             ON CONFLICT(id) DO UPDATE SET
                 "{}" = $1
             "#,
-            api_key_column, crate::config::DEFAULT_PARAKEET_MODEL, api_key_column
+            api_key_column,
+            crate::config::DEFAULT_PARAKEET_MODEL,
+            api_key_column
         );
-        let in_column = (!store_legacy_key(LegacyTable::Transcript, provider, api_key)).then_some(api_key);
+        let in_column =
+            (!store_legacy_key(LegacyTable::Transcript, provider, api_key)).then_some(api_key);
         sqlx::query(&query).bind(in_column).execute(pool).await?;
 
         Ok(())
@@ -302,7 +306,7 @@ impl SettingsRepository {
             FROM settings
             WHERE id = '1'
             LIMIT 1
-            "#
+            "#,
         )
         .fetch_optional(pool)
         .await?;
@@ -313,11 +317,17 @@ impl SettingsRepository {
 
                 if let Some(json) = config_json {
                     // Parse JSON into CustomOpenAIConfig
-                    let mut config: CustomOpenAIConfig = serde_json::from_str(&json)
-                        .map_err(|e| sqlx::Error::Protocol(
-                            format!("Invalid JSON in customOpenAIConfig: {}", e).into()
-                        ))?;
-                    if config.api_key.as_deref().map_or(true, |k| k.trim().is_empty()) {
+                    let mut config: CustomOpenAIConfig =
+                        serde_json::from_str(&json).map_err(|e| {
+                            sqlx::Error::Protocol(
+                                format!("Invalid JSON in customOpenAIConfig: {}", e).into(),
+                            )
+                        })?;
+                    if config
+                        .api_key
+                        .as_deref()
+                        .map_or(true, |k| k.trim().is_empty())
+                    {
                         config.api_key = legacy_key(LegacyTable::Summary, "custom-openai");
                     }
 
@@ -352,10 +362,9 @@ impl SettingsRepository {
         }
 
         // Serialize config to JSON
-        let config_json = serde_json::to_string(&config)
-            .map_err(|e| sqlx::Error::Protocol(
-                format!("Failed to serialize config to JSON: {}", e).into()
-            ))?;
+        let config_json = serde_json::to_string(&config).map_err(|e| {
+            sqlx::Error::Protocol(format!("Failed to serialize config to JSON: {}", e).into())
+        })?;
 
         // Upsert into settings table
         sqlx::query(

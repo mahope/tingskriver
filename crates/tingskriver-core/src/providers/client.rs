@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::error::{parse_retry_after, ProviderError};
 use super::model::{ChatOptions, Function, ProviderKind};
+use super::openai_models;
 use super::secrets::{redact, ApiKey};
 
 /// A chain link with everything needed to call it, including the key.
@@ -181,7 +182,14 @@ pub async fn transcribe(
     request: &TranscriptionRequest,
 ) -> Result<Transcription, ProviderError> {
     link.ensure_remote()?;
-    let diarize = request.diarize && link.diarization;
+    let text_only = openai_models::is_text_only_transcription(&link.model);
+    if text_only && request.timestamps {
+        // Said before the audio is sent and paid for; the next link takes over.
+        return Err(ProviderError::Config {
+            detail: format!("modellen {} giver ikke tidsstempler", link.model),
+        });
+    }
+    let diarize = request.diarize && link.diarization && !text_only;
     let file_name = if request.file_name.is_empty() {
         "lyd.wav"
     } else {
@@ -205,7 +213,8 @@ pub async fn transcribe(
             },
         );
     if let Some(language) = request.language.as_deref().filter(|l| !l.trim().is_empty()) {
-        form = form.text("language", language.to_string());
+        let field = if text_only { "languages[]" } else { "language" };
+        form = form.text(field, language.to_string());
     }
     let hint = request.language.as_deref().and_then(|primary| {
         crate::meeting_language::extra_languages_hint(primary, &request.extra_languages)
@@ -296,6 +305,7 @@ pub async fn chat(
     if let Some(v) = options.top_p {
         body["top_p"] = v.into();
     }
+    openai_models::adapt_chat_body(&link.base_url, &mut body);
     let builder = client.post(link.url("chat/completions")).json(&body);
     let raw: RawChat = call_json(link, builder).await?;
     raw.choices

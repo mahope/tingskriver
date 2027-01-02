@@ -6,6 +6,7 @@
 //! - `client`: OpenAI-compatible calls with time limits and classified errors
 //! - `chain`: fall back to the next link and record who delivered
 //! - `migrate`: the old Ollama/OpenAI/Groq/OpenRouter/Claude settings
+//! - `openai_models`: OpenAI's current models and replacing retired ones
 //! - `service`: `providers.json`, keys, the test call
 //!
 //! Dictation and meetings look up their providers through the functions
@@ -25,6 +26,7 @@ pub mod client;
 pub mod error;
 pub mod migrate;
 pub mod model;
+pub mod openai_models;
 pub mod secrets;
 pub mod service;
 mod verify;

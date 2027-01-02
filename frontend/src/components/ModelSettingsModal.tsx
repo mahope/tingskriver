@@ -76,15 +76,9 @@ interface GroqModel {
 
 // Fallback models for when API fetch fails or no API key provided
 const OPENAI_FALLBACK_MODELS = [
-  'gpt-4o',
-  'gpt-4o-mini',
-  'gpt-4-turbo',
-  'gpt-4',
-  'gpt-3.5-turbo',
-  'o1',
-  'o1-mini',
-  'o3',
-  'o3-mini',
+  'gpt-6-luna',
+  'gpt-6.1-terra',
+  'gpt-6.2-sol',
 ];
 
 const CLAUDE_FALLBACK_MODELS = [
@@ -969,7 +963,7 @@ export function ModelSettingsModal({
                 id="custom-model"
                 value={customOpenAIModel}
                 onChange={(e) => setCustomOpenAIModel(e.target.value)}
-                placeholder="fx gpt-4 eller llama-3-70b"
+                placeholder="fx gpt-6-luna eller llama-3-70b"
                 className="mt-1"
               />
               <p className="text-xs text-muted-foreground mt-1">

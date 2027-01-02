@@ -3,7 +3,7 @@ from typing import List, Tuple, Literal
 from pydantic_ai import Agent
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.groq import GroqModel
-from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models.openai import OpenAIResponsesModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.groq import GroqProvider
 from pydantic_ai.providers.anthropic import AnthropicProvider
@@ -132,7 +132,9 @@ class TranscriptProcessor:
             elif model == "openai":
                 api_key = await db.get_api_key("openai")
                 if not api_key: raise ValueError("OPENAI_API_KEY environment variable not set")
-                llm = OpenAIChatModel(model_name, provider=OpenAIProvider(api_key=api_key))
+                # Structured output uses function calls, which the current models only
+                # accept here; Chat Completions rejects them while they reason.
+                llm = OpenAIResponsesModel(model_name, provider=OpenAIProvider(api_key=api_key))
                 logger.info(f"Using OpenAI model: {model_name}")
             # --- END OPENAI SUPPORT ---
             else:

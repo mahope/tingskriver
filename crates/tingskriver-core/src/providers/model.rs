@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::openai_models;
 use crate::config::DEFAULT_PARAKEET_MODEL;
 use crate::dictation::secrets::SYV_TARGET;
 
@@ -410,8 +411,8 @@ pub fn presets() -> Vec<Provider> {
             name: "OpenAI".to_string(),
             kind: ProviderKind::OpenAi,
             base_url: OPENAI_BASE_URL.to_string(),
-            transcription_model: Some("whisper-1".to_string()),
-            chat_model: Some("gpt-4o-mini".to_string()),
+            transcription_model: Some(openai_models::DEFAULT_TRANSCRIPTION_MODEL.to_string()),
+            chat_model: Some(openai_models::DEFAULT_CHAT_MODEL.to_string()),
             diarization: false,
             chat_options: ChatOptions::default(),
         },
