@@ -7,7 +7,7 @@ Til dig, der gennemgår en PR. Reglerne i [AGENTS.md](AGENTS.md) og testpolitikk
 3. Er der en test for hver rettet fejl, og fejler den på den gamle kode? Navngiver den fejlen?
 4. Har ændringen rørt en crate? Læs dens `AGENTS.md` og tjek Invarianter. Core må ikke afhænge af UI-crates.
 5. Er kontrollerne fra tabellen i [AGENTS.md](AGENTS.md) kørt? En sprunget kontrol skal have kommando og årsag i PR-teksten.
-6. Er brugertekst dansk med æøå, fra `strings`, og kan ny adfærd ses og styres i appen? Tastatur, skærmlæser, lys og mørk tilstand, tomme tilstande og fejltilstande?
+6. Er brugertekst dansk med æøå, fra `strings`, og kan ny adfærd ses og styres i appen? Tastatur, skærmlæser, lys og mørk tilstand, tomme tilstande og fejltilstande? Passer felterne under "Feature visibility" til diffen ([CONTRIBUTING.md](CONTRIBUTING.md#feature-visibility))?
 7. Sendes noget af sted, som brugeren ikke har bedt om? Ingen telemetri, ingen skjulte netværkskald.
 8. Er der hemmeligheder, personoplysninger eller private stier i kode, tests, docs eller skærmbilleder?
 9. Er fremmed kode registreret under "Porteret fra" i [NOTICE.md](NOTICE.md), og er nye afhængigheder licenstjekket (`cargo deny`)?

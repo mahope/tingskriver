@@ -22,6 +22,22 @@ Follow the [test policy](../docs/testing.md).
 
 Skipped checks (command and reason):
 
+## Feature visibility
+How to fill this in and who checks it: [CONTRIBUTING.md](../CONTRIBUTING.md#feature-visibility).
+
+Not user-visible? Write the concrete reason here and delete the fields below ("refactor, same behaviour on every screen", not just "internal"):
+
+- Delivered in (GPUI on `main` after this merge / Tauri only / core or host without UI):
+- Screen and how the user gets there:
+- Settings (name and default, or why there is none):
+- Empty, loading and error states:
+- Danish text (from `strings`):
+- Keyboard and AccessKit names (what you tried, on which platform):
+- Light and dark evidence (screenshot or golden files of this app):
+- Help (README, `site/`, docs; existing promises still true):
+- About / model information:
+- Release note (one Danish sentence; put its substance in the PR title too):
+
 ## Components (GPUI app)
 Reused or new component, and why (see docs/design.md; "No UI change" if none):
 
